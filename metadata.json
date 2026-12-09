@@ -1,0 +1,6 @@
+{
+  "name": "Mr Coder",
+  "description": "Offline-first Android AI coding studio, multi-file IDE, repo-map planner, local terminal, model manager, and on-device project verifier.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
