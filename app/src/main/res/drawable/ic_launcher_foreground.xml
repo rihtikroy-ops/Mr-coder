@@ -1,46 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Terminal window frame centered within 66dp safe zone (21..87) -->
-    <path
-        android:fillColor="#131B24"
-        android:strokeColor="#00E5FF"
-        android:strokeWidth="2.2"
-        android:pathData="M29,26 L79,26 Q84,26 84,31 L84,77 Q84,82 79,82 L29,82 Q24,82 24,77 L24,31 Q24,26 29,26 Z" />
-    <!-- Top bar divider -->
-    <path
-        android:fillColor="#1B2634"
-        android:pathData="M25,27 L83,27 L83,37 L25,37 Z" />
-    <!-- Window control dots -->
-    <path
-        android:fillColor="#FF5F56"
-        android:pathData="M31,32 m-1.8,0 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0" />
-    <path
-        android:fillColor="#FFBD2E"
-        android:pathData="M37,32 m-1.8,0 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0" />
-    <path
-        android:fillColor="#00E676"
-        android:pathData="M43,32 m-1.8,0 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0" />
-    <!-- Neon code prompt chevron '>' -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#00E676"
-        android:strokeWidth="4.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,47 L46,56 L34,65" />
-    <!-- Bold cursor / code slash bar -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#00E5FF"
-        android:strokeWidth="4.2"
-        android:strokeLineCap="round"
-        android:pathData="M52,65 L72,65" />
-    <!-- Accent code spark -->
-    <path
-        android:fillColor="#00E676"
-        android:pathData="M62,43 L64,48 L69,50 L64,52 L62,57 L60,52 L55,50 L60,48 Z" />
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="66dp"
+        android:height="66dp"
+        android:drawable="@drawable/ic_prismx_launcher_art"
+        android:gravity="center" />
+</layer-list>

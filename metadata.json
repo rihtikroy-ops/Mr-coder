@@ -1,6 +1,6 @@
 {
-  "name": "Mr Coder",
-  "description": "Offline-first Android AI coding studio, multi-file IDE, repo-map planner, local terminal, model manager, and on-device project verifier.",
+  "name": "PrismX Player",
+  "description": "4K HDR-styled media player with 10 live themes, hidden dot-folder browsing, gesture seek watermarks, background playback, and floating Picture-in-Picture window.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
