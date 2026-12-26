@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
@@ -42,6 +43,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -66,26 +69,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.AppThemeId
+import com.example.model.LibraryViewMode
 import com.example.model.MediaFolder
 import com.example.model.MediaItemModel
 import com.example.model.MediaKind
 import com.example.model.OpenSourceStreams
 import com.example.model.PlaybackUiState
 import com.example.model.PlayerSettings
+import com.example.ui.components.FolderTransitionOverlay
+import com.example.ui.components.LocalPrismAnimPhase
+import com.example.ui.components.MediaThumbnail
 import com.example.ui.components.PrismActionButton
-import com.example.ui.components.PrismFolderIcon
 import com.example.ui.components.PrismMediaProgressBar
 import com.example.ui.components.PrismSurfaceCard
 import com.example.ui.components.PrismText
-import com.example.ui.components.formatDuration
-import com.example.ui.components.formatFileSize
 import com.example.ui.theme.LocalPrismTheme
+import kotlin.math.cos
+import kotlin.math.sin
 
 private enum class LibraryTab(val label: String) {
     FOLDERS("Folders"),
@@ -101,26 +114,48 @@ fun LibraryScreen(
     settings: PlayerSettings,
     playbackState: PlaybackUiState,
     hasMediaPermission: Boolean,
+    hasAllFilesAccess: Boolean = true,
     onRequestMediaPermission: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit = {},
     onFolderPicked: (android.net.Uri) -> Unit,
     onSingleFilePicked: (android.net.Uri) -> Unit,
+    onFolderOpened: (MediaFolder) -> Unit,
     onRemoveFolder: (String) -> Unit,
     onPlayMedia: (List<MediaItemModel>, Int) -> Unit,
     onAddAndPlayStream: (String, String) -> Unit,
     onOpenFullPlayer: () -> Unit,
     onToggleHiddenFolders: () -> Unit,
+    onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
     onNavigateThemes: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPrismTheme.current
+    val animPhaseState = LocalPrismAnimPhase.current
     var activeTab by remember { mutableStateOf(LibraryTab.FOLDERS) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
     var openFolder by remember { mutableStateOf<MediaFolder?>(null) }
+    var pendingTransitionFolder by remember { mutableStateOf<MediaFolder?>(null) }
+    var pendingTransitionOrigin by remember { mutableStateOf(Offset.Unspecified) }
+    var transitionSeq by remember { mutableStateOf(0) }
+    var lastTapInBox by remember { mutableStateOf(Offset.Unspecified) }
     var showStreamDialog by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
+    var showViewModeSheet by remember { mutableStateOf(false) }
+    var showDisplayFieldsSheet by remember { mutableStateOf(false) }
+
+    val triggerFolderOpen: (MediaFolder) -> Unit = { folder ->
+        onFolderOpened(folder)
+        if (theme.id == AppThemeId.LAVA_HOT || theme.id == AppThemeId.LIQUID_GLASS || theme.id == AppThemeId.ANIMATED_UI) {
+            pendingTransitionOrigin = lastTapInBox
+            pendingTransitionFolder = folder
+            transitionSeq++
+        } else {
+            openFolder = folder
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -151,7 +186,21 @@ fun LibraryScreen(
             .filter { searchQuery.isBlank() || it.title.contains(searchQuery, ignoreCase = true) }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val ch = event.changes.firstOrNull()
+                        if (ch != null && ch.pressed) {
+                            lastTapInBox = ch.position
+                        }
+                    }
+                }
+            }
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -164,123 +213,249 @@ fun LibraryScreen(
         ) {
             // Sleek MX-style compact header (no bloated hero banner!)
             item(key = "header") {
-                Row(
+                val activeViewMode = if (openFolder == null && activeTab == LibraryTab.FOLDERS) {
+                    settings.folderViewMode
+                } else {
+                    settings.fileViewMode
+                }
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (openFolder != null) {
-                        IconButton(
-                            onClick = { openFolder = null },
-                            modifier = Modifier.testTag("folder_back_btn")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                                tint = theme.textPrimary
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        PrismText(
-                            text = openFolder?.name ?: "PrismX Player",
-                            style = MaterialTheme.typography.headlineMedium,
-                            isHeroTitle = true
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                onClick = onNavigateThemes,
-                                shape = CircleShape,
-                                color = theme.primary.copy(alpha = 0.2f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, theme.primary.copy(alpha = 0.55f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (openFolder != null) {
+                            IconButton(
+                                onClick = { openFolder = null },
+                                modifier = Modifier.testTag("folder_back_btn")
                             ) {
-                                Text(
-                                    text = "${theme.id.number}. ${theme.id.title}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = theme.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = theme.textPrimary
                                 )
                             }
-                            if (theme.ambientReactive) {
+                        }
+                        PrismText(
+                            text = openFolder?.name ?: "Mr Player 2.0",
+                            style = MaterialTheme.typography.headlineMedium,
+                            isHeroTitle = true,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        // Quick Add (+ button)
+                        Box {
+                            IconButton(
+                                onClick = { showAddMenu = true },
+                                modifier = Modifier.testTag("library_add_menu_btn")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                theme.liquidEnabled -> Color.White.copy(alpha = 0.08f)
+                                                theme.id == AppThemeId.NEON_GLOW -> Color(0xE003050C)
+                                                theme.lavaEnabled -> Color(0xE81C0A06)
+                                                theme.id == AppThemeId.ANIMATED_UI -> Color(0x7A120B32)
+                                                else -> Color.Transparent
+                                            }
+                                        )
+                                        .drawWithContent {
+                                            drawContent()
+                                            val p = animPhaseState.value
+                                            when {
+                                                theme.id == AppThemeId.ANIMATED_UI -> {
+                                                    val sx = cos(p) * size.width * 0.5f + size.width * 0.5f
+                                                    drawCircle(
+                                                        brush = Brush.linearGradient(
+                                                            listOf(Color(0xFF00F6FF), Color(0xFFFF389C), Color(0xFFC266FF)),
+                                                            start = Offset(sx, 0f),
+                                                            end = Offset(size.width - sx, size.height)
+                                                        ),
+                                                        style = Stroke(width = 2.6f)
+                                                    )
+                                                }
+                                                theme.id == AppThemeId.NEON_GLOW -> {
+                                                    drawCircle(color = theme.primary.copy(alpha = 0.25f), style = Stroke(width = 6.5f))
+                                                    drawCircle(color = theme.primary, style = Stroke(width = 1.8f))
+                                                }
+                                            }
+                                        }
+                                        .then(
+                                            when {
+                                                theme.liquidEnabled -> Modifier.border(1.2.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+                                                theme.lavaEnabled -> Modifier.border(1.2.dp, Color(0xFFFF6D1A), CircleShape)
+                                                else -> Modifier
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Add,
+                                        contentDescription = "Open file, folder, or stream",
+                                        tint = theme.textPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showAddMenu,
+                                onDismissRequest = { showAddMenu = false },
+                                containerColor = theme.menuBg
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Open Video / Audio File", color = theme.textPrimary) },
+                                    leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = theme.primary) },
+                                    onClick = {
+                                        showAddMenu = false
+                                        mediaFilePicker.launch(arrayOf("video/*", "audio/*"))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Add Extra Folder", color = theme.textPrimary) },
+                                    leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = theme.primary) },
+                                    onClick = {
+                                        showAddMenu = false
+                                        folderPicker.launch(null)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Play Network Stream URL", color = theme.textPrimary) },
+                                    leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null, tint = theme.primary) },
+                                    onClick = {
+                                        showAddMenu = false
+                                        showStreamDialog = true
+                                    }
+                                )
+                            }
+                        }
+
+                        // Search button
+                        IconButton(
+                            onClick = {
+                                showSearch = !showSearch
+                                if (!showSearch) searchQuery = ""
+                            },
+                            modifier = Modifier.testTag("library_search_btn")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            theme.liquidEnabled -> Color.White.copy(alpha = 0.08f)
+                                            theme.id == AppThemeId.NEON_GLOW -> Color(0xE003050C)
+                                            theme.lavaEnabled -> Color(0xE81C0A06)
+                                            theme.id == AppThemeId.ANIMATED_UI -> Color(0x7A120B32)
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                                    .drawWithContent {
+                                        drawContent()
+                                        val p = animPhaseState.value
+                                        when {
+                                            theme.id == AppThemeId.ANIMATED_UI -> {
+                                                val sx = cos(p + 1.2f) * size.width * 0.5f + size.width * 0.5f
+                                                drawCircle(
+                                                    brush = Brush.linearGradient(
+                                                        listOf(Color(0xFFC266FF), Color(0xFF00F6FF), Color(0xFFFF389C)),
+                                                        start = Offset(sx, 0f),
+                                                        end = Offset(size.width - sx, size.height)
+                                                    ),
+                                                    style = Stroke(width = 2.6f)
+                                                )
+                                            }
+                                            theme.id == AppThemeId.NEON_GLOW -> {
+                                                drawCircle(color = theme.secondary.copy(alpha = 0.25f), style = Stroke(width = 6.5f))
+                                                drawCircle(color = theme.secondary, style = Stroke(width = 1.8f))
+                                            }
+                                        }
+                                    }
+                                    .then(
+                                        when {
+                                            theme.liquidEnabled -> Modifier.border(1.2.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+                                            theme.lavaEnabled -> Modifier.border(1.2.dp, Color(0xFFFF6D1A), CircleShape)
+                                            else -> Modifier
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
-                                    Icons.Rounded.GraphicEq,
-                                    contentDescription = "Ambient Active",
-                                    tint = theme.accent,
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    contentDescription = "Search media",
+                                    tint = theme.textPrimary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
 
-                    // Compact quick-add menu (for extra SAF folder, single file, or stream URL)
-                    Box {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = onNavigateThemes,
+                            shape = CircleShape,
+                            color = when {
+                                theme.liquidEnabled -> Color.White.copy(alpha = 0.16f)
+                                theme.lavaEnabled -> Color(0xE02A120A)
+                                else -> theme.primary.copy(alpha = 0.18f)
+                            }
+                        ) {
+                            Text(
+                                text = "${theme.id.number}. ${theme.id.title}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (theme.lavaEnabled) Color(0xFFFFC84D) else theme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        if (theme.ambientReactive) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                Icons.Rounded.GraphicEq,
+                                contentDescription = "Ambient Active",
+                                tint = theme.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+
                         IconButton(
-                            onClick = { showAddMenu = true },
-                            modifier = Modifier.testTag("library_add_menu_btn")
+                            onClick = { showViewModeSheet = true },
+                            modifier = Modifier.testTag("library_view_mode_btn")
                         ) {
                             Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = "Open file, folder, or stream",
+                                imageVector = if (activeViewMode.isGrid) Icons.Rounded.GridView else Icons.Rounded.ViewList,
+                                contentDescription = "Folder & file view mode",
                                 tint = theme.textPrimary
                             )
                         }
-                        DropdownMenu(
-                            expanded = showAddMenu,
-                            onDismissRequest = { showAddMenu = false },
-                            containerColor = theme.menuBg
+                        IconButton(
+                            onClick = { showDisplayFieldsSheet = true },
+                            modifier = Modifier.testTag("library_display_fields_btn")
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Open Video / Audio File", color = theme.textPrimary) },
-                                leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = theme.primary) },
-                                onClick = {
-                                    showAddMenu = false
-                                    mediaFilePicker.launch(arrayOf("video/*", "audio/*"))
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Add Extra Folder", color = theme.textPrimary) },
-                                leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = theme.primary) },
-                                onClick = {
-                                    showAddMenu = false
-                                    folderPicker.launch(null)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Play Network Stream URL", color = theme.textPrimary) },
-                                leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null, tint = theme.primary) },
-                                onClick = {
-                                    showAddMenu = false
-                                    showStreamDialog = true
-                                }
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Customize folder & file info",
+                                tint = theme.primary
                             )
                         }
-                    }
-
-                    IconButton(
-                        onClick = onToggleHiddenFolders,
-                        modifier = Modifier.testTag("toggle_hidden_quick_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (settings.showHiddenFolders) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = "Toggle hidden dot folders",
-                            tint = if (settings.showHiddenFolders) theme.accent else theme.textSecondary
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            showSearch = !showSearch
-                            if (!showSearch) searchQuery = ""
-                        },
-                        modifier = Modifier.testTag("library_search_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search media",
-                            tint = theme.textPrimary
-                        )
+                        IconButton(
+                            onClick = onToggleHiddenFolders,
+                            modifier = Modifier.testTag("toggle_hidden_quick_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (settings.showHiddenFolders) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                contentDescription = "Toggle hidden dot folders",
+                                tint = if (settings.showHiddenFolders) theme.accent else theme.textSecondary
+                            )
+                        }
                     }
                 }
             }
@@ -298,7 +473,9 @@ fun LibraryScreen(
                             focusedBorderColor = theme.primary,
                             unfocusedBorderColor = theme.borderColor,
                             focusedTextColor = theme.textPrimary,
-                            unfocusedTextColor = theme.textPrimary
+                            unfocusedTextColor = theme.textPrimary,
+                            focusedContainerColor = if (theme.liquidEnabled) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+                            unfocusedContainerColor = if (theme.liquidEnabled) Color.White.copy(alpha = 0.04f) else Color.Transparent
                         ),
                         shape = RoundedCornerShape(theme.cornerRadius),
                         modifier = Modifier
@@ -322,7 +499,7 @@ fun LibraryScreen(
                 }
             }
 
-            // Clean category tabs
+            // Clean category tabs (touch-responsive, animated borders in ANIMATED_UI & magma rock in LAVA_HOT!)
             if (openFolder == null) {
                 item(key = "tabs") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -343,18 +520,61 @@ fun LibraryScreen(
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = theme.primary,
-                                    selectedLabelColor = Color(0xFF060A12),
-                                    containerColor = theme.card,
+                                    selectedContainerColor = when {
+                                        theme.lavaEnabled -> Color(0xFF471608)
+                                        theme.id == AppThemeId.NEON_GLOW -> Color(0xFF072329)
+                                        theme.id == AppThemeId.ANIMATED_UI -> Color(0xCC6D28D9)
+                                        else -> theme.primary
+                                    },
+                                    selectedLabelColor = when {
+                                        theme.lavaEnabled -> Color(0xFFFFEA66)
+                                        theme.id == AppThemeId.NEON_GLOW -> Color(0xFF00FFF5)
+                                        else -> MaterialTheme.colorScheme.onPrimary
+                                    },
+                                    containerColor = when {
+                                        theme.liquidEnabled -> Color.White.copy(alpha = 0.06f)
+                                        theme.lavaEnabled -> Color(0xE81A0906)
+                                        theme.id == AppThemeId.NEON_GLOW -> Color(0xD803050C)
+                                        else -> theme.card
+                                    },
                                     labelColor = theme.textPrimary
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = selected,
-                                    borderColor = theme.borderColor,
-                                    selectedBorderColor = theme.primary
+                                    borderColor = when {
+                                        theme.liquidEnabled -> Color.White.copy(alpha = 0.90f)
+                                        theme.lavaEnabled -> Color(0x99FF6D1A)
+                                        theme.id == AppThemeId.NEON_GLOW -> Color(0x8800FFF5)
+                                        else -> theme.borderColor
+                                    },
+                                    selectedBorderColor = when {
+                                        theme.lavaEnabled -> Color(0xFFFFEA66)
+                                        theme.id == AppThemeId.NEON_GLOW -> Color(0xFF00FFF5)
+                                        else -> Color.White.copy(alpha = 0.96f)
+                                    }
                                 ),
-                                modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
+                                modifier = Modifier
+                                    .drawWithContent {
+                                        drawContent()
+                                        if (theme.id == AppThemeId.ANIMATED_UI) {
+                                            val p = animPhaseState.value + tab.ordinal * 0.7f
+                                            val sx = cos(p) * size.width * 0.5f + size.width * 0.5f
+                                            val r = 8.dp.toPx()
+                                            drawRoundRect(
+                                                brush = Brush.linearGradient(
+                                                    listOf(Color(0xFF00F6FF), Color(0xFFFF389C), Color(0xFFC266FF), Color(0xFF00F6FF)),
+                                                    start = Offset(sx, 0f),
+                                                    end = Offset(size.width - sx, size.height)
+                                                ),
+                                                topLeft = Offset(0f, 8.dp.toPx()),
+                                                size = androidx.compose.ui.geometry.Size(size.width, (size.height - 16.dp.toPx()).coerceAtLeast(16f)),
+                                                cornerRadius = CornerRadius(r, r),
+                                                style = Stroke(width = if (selected) 2.8f else 1.8f)
+                                            )
+                                        }
+                                    }
+                                    .testTag("tab_${tab.name.lowercase()}")
                             )
                         }
                     }
@@ -393,29 +613,185 @@ fun LibraryScreen(
                 }
             }
 
-            // Content body — straight into folders, videos, music, or streams!
-            val currentFolder = openFolder
+            // Content body — dynamic List / Compact List / Grid 2 / Grid 3 modes!
+            val currentFolder = openFolder?.let { sel -> folders.firstOrNull { it.path == sel.path } ?: sel }
+            val display = settings.displayOptions
+            val fileMode = settings.fileViewMode
+            val folderMode = settings.folderViewMode
+
             if (currentFolder != null) {
-                itemsIndexed(currentFolder.items, key = { _, it -> it.id }) { idx, item ->
-                    MediaRowCard(
-                        item = item,
-                        onClick = { onPlayMedia(currentFolder.items, idx) }
-                    )
+                if (fileMode.isGrid) {
+                    val cols = fileMode.columns
+                    val rows = currentFolder.items.chunked(cols)
+                    itemsIndexed(rows, key = { rIdx, row -> "fg_${rIdx}_${row.first().id}" }) { rIdx, rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEachIndexed { cIdx, item ->
+                                val realIdx = rIdx * cols + cIdx
+                                MediaGridCard(
+                                    item = item,
+                                    display = display,
+                                    compactGrid = cols >= 3,
+                                    onClick = { onPlayMedia(currentFolder.items, realIdx) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(cols - rowItems.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(currentFolder.items, key = { _, it -> it.id }) { idx, item ->
+                        MediaListCard(
+                            item = item,
+                            display = display,
+                            compact = fileMode == LibraryViewMode.COMPACT_LIST,
+                            onClick = { onPlayMedia(currentFolder.items, idx) }
+                        )
+                    }
                 }
             } else {
                 when (activeTab) {
                     LibraryTab.FOLDERS -> {
+                        val hasHiddenFolder = filteredFolders.any { it.isHidden }
                         if (filteredFolders.isEmpty() && hasMediaPermission && !isScanning) {
                             item(key = "empty_folders") {
                                 CompactEmptyHint("No video or music folders found on this device yet.")
                             }
+                        } else if (folderMode.isGrid) {
+                            val cols = folderMode.columns
+                            val rows = filteredFolders.chunked(cols)
+                            items(rows, key = { row -> "grid_${row.first().path}" }) { rowFolders ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowFolders.forEach { folder ->
+                                        FolderGridCard(
+                                            folder = folder,
+                                            display = display,
+                                            compactGrid = cols >= 3,
+                                            onClick = { triggerFolderOpen(folder) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(cols - rowFolders.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
                         } else {
                             items(filteredFolders, key = { it.path }) { folder ->
-                                FolderCard(
+                                FolderListCard(
                                     folder = folder,
-                                    onClick = { openFolder = folder },
+                                    display = display,
+                                    compact = folderMode == LibraryViewMode.COMPACT_LIST,
+                                    onClick = { triggerFolderOpen(folder) },
                                     onRemove = folder.treeUriString?.let { uri -> { onRemoveFolder(uri) } }
                                 )
+                            }
+                        }
+                        if (settings.showHiddenFolders && hasMediaPermission && !hasAllFilesAccess && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            item(key = "all_files_access_banner") {
+                                PrismSurfaceCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("enable_all_files_access_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Rounded.Lock,
+                                                contentDescription = null,
+                                                tint = theme.accent,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                PrismText(
+                                                    text = "Unlock .dot Hidden Folders & Files",
+                                                    style = MaterialTheme.typography.titleSmall
+                                                )
+                                                Text(
+                                                    text = "Android 11+ hides .secret / .nomedia media until All Files Access is ON.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = theme.textSecondary
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            PrismActionButton(
+                                                label = "Enable All Files",
+                                                icon = Icons.Rounded.FolderOpen,
+                                                onClick = onRequestAllFilesAccess,
+                                                filled = true,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("enable_all_files_btn")
+                                            )
+                                            PrismActionButton(
+                                                label = "Pick Folder",
+                                                icon = Icons.Rounded.CreateNewFolder,
+                                                onClick = { folderPicker.launch(null) },
+                                                filled = false,
+                                                modifier = Modifier.testTag("pick_hidden_folder_alt_btn")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (settings.showHiddenFolders && hasMediaPermission && !isScanning && !hasHiddenFolder) {
+                            item(key = "hidden_saf_hint") {
+                                PrismSurfaceCard(
+                                    onClick = { folderPicker.launch(null) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("pick_hidden_folder_hint_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = theme.accent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Can't see a .dot hidden folder?",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = theme.textPrimary
+                                            )
+                                            Text(
+                                                "Tap to manually pick any protected .secret / .nomedia folder.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = theme.textSecondary
+                                            )
+                                        }
+                                        Icon(
+                                            Icons.Rounded.CreateNewFolder,
+                                            contentDescription = "Pick hidden folder",
+                                            tint = theme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -425,10 +801,35 @@ fun LibraryScreen(
                             item(key = "empty_videos") {
                                 CompactEmptyHint("No videos found on this device yet.")
                             }
+                        } else if (fileMode.isGrid) {
+                            val cols = fileMode.columns
+                            val rows = videoItems.chunked(cols)
+                            itemsIndexed(rows, key = { rIdx, row -> "vg_${rIdx}_${row.first().id}" }) { rIdx, rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowItems.forEachIndexed { cIdx, item ->
+                                        val realIdx = rIdx * cols + cIdx
+                                        MediaGridCard(
+                                            item = item,
+                                            display = display,
+                                            compactGrid = cols >= 3,
+                                            onClick = { onPlayMedia(videoItems, realIdx) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(cols - rowItems.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
                         } else {
                             itemsIndexed(videoItems, key = { _, it -> it.id }) { idx, item ->
-                                MediaRowCard(
+                                MediaListCard(
                                     item = item,
+                                    display = display,
+                                    compact = fileMode == LibraryViewMode.COMPACT_LIST,
                                     onClick = { onPlayMedia(videoItems, idx) }
                                 )
                             }
@@ -440,10 +841,35 @@ fun LibraryScreen(
                             item(key = "empty_music") {
                                 CompactEmptyHint("No music or audio files found on this device yet.")
                             }
+                        } else if (fileMode.isGrid) {
+                            val cols = fileMode.columns
+                            val rows = audioItems.chunked(cols)
+                            itemsIndexed(rows, key = { rIdx, row -> "ag_${rIdx}_${row.first().id}" }) { rIdx, rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowItems.forEachIndexed { cIdx, item ->
+                                        val realIdx = rIdx * cols + cIdx
+                                        MediaGridCard(
+                                            item = item,
+                                            display = display,
+                                            compactGrid = cols >= 3,
+                                            onClick = { onPlayMedia(audioItems, realIdx) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(cols - rowItems.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
                         } else {
                             itemsIndexed(audioItems, key = { _, it -> it.id }) { idx, item ->
-                                MediaRowCard(
+                                MediaListCard(
                                     item = item,
+                                    display = display,
+                                    compact = fileMode == LibraryViewMode.COMPACT_LIST,
                                     onClick = { onPlayMedia(audioItems, idx) }
                                 )
                             }
@@ -484,8 +910,10 @@ fun LibraryScreen(
                             }
                         }
                         itemsIndexed(OpenSourceStreams.curated, key = { _, it -> it.id }) { idx, stream ->
-                            MediaRowCard(
+                            MediaListCard(
                                 item = stream,
+                                display = display,
+                                compact = fileMode == LibraryViewMode.COMPACT_LIST,
                                 onClick = { onPlayMedia(OpenSourceStreams.curated, idx) }
                             )
                         }
@@ -507,6 +935,20 @@ fun LibraryScreen(
                     .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
             )
         }
+
+        val activeTransition = pendingTransitionFolder
+        if (activeTransition != null) {
+            FolderTransitionOverlay(
+                triggerKey = "${activeTransition.path}_$transitionSeq",
+                origin = pendingTransitionOrigin,
+                onRevealContent = {
+                    openFolder = activeTransition
+                },
+                onFinished = {
+                    pendingTransitionFolder = null
+                }
+            )
+        }
     }
 
     if (showStreamDialog) {
@@ -516,6 +958,25 @@ fun LibraryScreen(
                 showStreamDialog = false
                 onAddAndPlayStream(title, url)
             }
+        )
+    }
+
+    if (showViewModeSheet) {
+        LibraryViewModeSheet(
+            folderViewMode = settings.folderViewMode,
+            fileViewMode = settings.fileViewMode,
+            onSelectFolderMode = { mode -> onUpdateSettings { it.copy(folderViewMode = mode) } },
+            onSelectFileMode = { mode -> onUpdateSettings { it.copy(fileViewMode = mode) } },
+            onOpenDisplayFields = { showDisplayFieldsSheet = true },
+            onDismiss = { showViewModeSheet = false }
+        )
+    }
+
+    if (showDisplayFieldsSheet) {
+        LibraryDisplayFieldsSheet(
+            options = settings.displayOptions,
+            onUpdateOptions = { next -> onUpdateSettings { it.copy(displayOptions = next) } },
+            onDismiss = { showDisplayFieldsSheet = false }
         )
     }
 }
@@ -530,158 +991,6 @@ private fun CompactEmptyHint(text: String) {
             color = theme.textSecondary,
             modifier = Modifier.padding(18.dp)
         )
-    }
-}
-
-@Composable
-private fun FolderCard(
-    folder: MediaFolder,
-    onClick: () -> Unit,
-    onRemove: (() -> Unit)?
-) {
-    val theme = LocalPrismTheme.current
-    PrismSurfaceCard(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("folder_card_${folder.name}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PrismFolderIcon(isHidden = folder.isHidden, size = 52.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PrismText(
-                        text = folder.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (folder.isHidden) {
-                        Spacer(Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = theme.accent.copy(alpha = 0.22f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, theme.accent.copy(alpha = 0.65f))
-                        ) {
-                            Text(
-                                "HIDDEN",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = theme.accent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${folder.videoCount} videos • ${folder.audioCount} audio",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = theme.textSecondary
-                )
-            }
-            if (onRemove != null) {
-                IconButton(onClick = onRemove) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove folder", tint = theme.textSecondary)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaRowCard(
-    item: MediaItemModel,
-    onClick: () -> Unit
-) {
-    val theme = LocalPrismTheme.current
-    PrismSurfaceCard(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("media_card_${item.id}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 74.dp, height = 50.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(theme.primary.copy(alpha = 0.30f), theme.secondary.copy(alpha = 0.24f))
-                        )
-                    )
-                    .border(1.dp, theme.borderColor.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (item.kind == MediaKind.VIDEO) Icons.Rounded.Movie else Icons.Rounded.MusicNote,
-                    contentDescription = item.kind.name,
-                    tint = theme.primary,
-                    modifier = Modifier.size(24.dp)
-                )
-                if (item.durationMs > 0L) {
-                    Text(
-                        text = formatDuration(item.durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(3.dp)
-                            .background(Color(0xAA000000), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                PrismText(text = item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = item.folderName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = theme.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (item.resolutionLabel.isNotBlank()) {
-                        Text(
-                            text = "• ${item.resolutionLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = theme.primary
-                        )
-                    } else if (item.sizeBytes > 0L) {
-                        Text(
-                            text = "• ${formatFileSize(item.sizeBytes)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = theme.textSecondary
-                        )
-                    }
-                    if (item.isHidden) {
-                        Icon(Icons.Rounded.Lock, contentDescription = "Hidden item", tint = theme.accent, modifier = Modifier.size(12.dp))
-                    }
-                }
-            }
-            Icon(
-                Icons.Rounded.PlayArrow,
-                contentDescription = "Play ${item.title}",
-                tint = theme.primary,
-                modifier = Modifier.size(26.dp)
-            )
-        }
     }
 }
 
@@ -704,19 +1013,13 @@ private fun MiniPlayerDock(
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                MediaThumbnail(
+                    item = item,
+                    iconSize = 20.dp,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(42.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(theme.primary.copy(alpha = 0.25f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (item.kind == MediaKind.VIDEO) Icons.Rounded.Movie else Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        tint = theme.primary
-                    )
-                }
+                )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     PrismText(item.title, style = MaterialTheme.typography.titleSmall)

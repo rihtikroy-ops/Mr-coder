@@ -61,7 +61,7 @@ class PrismPlaybackService : MediaSessionService() {
             .build()
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) PrismXPlayer/1.0")
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14) MrPlayer2/2.0")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)

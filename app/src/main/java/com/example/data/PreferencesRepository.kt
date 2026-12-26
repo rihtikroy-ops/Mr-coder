@@ -15,6 +15,8 @@ import com.example.model.CustomSlot
 import com.example.model.CustomThemeConfig
 import com.example.model.EqPreset
 import com.example.model.FlatColorConfig
+import com.example.model.LibraryDisplayOptions
+import com.example.model.LibraryViewMode
 import com.example.model.PlayerSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +36,7 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_HIDDEN = booleanPreferencesKey("show_hidden_folders")
         val BACKGROUND_PLAY = booleanPreferencesKey("background_play_enabled")
         val AUTO_PIP = booleanPreferencesKey("auto_pip_enabled")
+        val AUTO_ROTATE_VIDEO = booleanPreferencesKey("auto_rotate_by_video")
         val AMBIENT_VIS = booleanPreferencesKey("ambient_visualizer_enabled")
         val SEEK_WATERMARK = booleanPreferencesKey("seek_watermark_enabled")
         val SWIPE_GESTURES = booleanPreferencesKey("swipe_gestures_enabled")
@@ -44,6 +47,18 @@ class PreferencesRepository(private val context: Context) {
         val EQ_PRESET = stringPreferencesKey("eq_preset")
         val BASS_BOOST = intPreferencesKey("bass_boost_strength")
         val LOUDNESS_BOOST = intPreferencesKey("loudness_boost_mb")
+
+        // Library view modes & metadata display toggles
+        val FOLDER_VIEW_MODE = stringPreferencesKey("folder_view_mode")
+        val FILE_VIEW_MODE = stringPreferencesKey("file_view_mode")
+        val DISP_SIZE = booleanPreferencesKey("disp_show_size")
+        val DISP_COUNT = booleanPreferencesKey("disp_show_count")
+        val DISP_TYPES = booleanPreferencesKey("disp_show_types")
+        val DISP_CREATED = booleanPreferencesKey("disp_show_created")
+        val DISP_NEW_BADGE = booleanPreferencesKey("disp_show_new_badge")
+        val DISP_LAST_OPENED = booleanPreferencesKey("disp_show_last_opened")
+        val DISP_PATH = booleanPreferencesKey("disp_show_path")
+        val LAST_OPENED_ENTRIES = stringSetPreferencesKey("last_opened_entries")
 
         // Flat color studio
         val FLAT_PRIMARY = longPreferencesKey("flat_primary")
@@ -84,6 +99,8 @@ class PreferencesRepository(private val context: Context) {
         // Saved folder trees & stream bookmarks
         val SAVED_FOLDERS = stringSetPreferencesKey("saved_folder_uris")
         val SAVED_STREAMS = stringSetPreferencesKey("saved_stream_entries")
+        val UPDATE_REPO = stringPreferencesKey("update_github_repo")
+        val THEME_BG_OVERRIDES = stringSetPreferencesKey("theme_bg_overrides")
         val RESUME_PREFIX = "resume_"
     }
 
@@ -97,6 +114,7 @@ class PreferencesRepository(private val context: Context) {
             showHiddenFolders = prefs[Keys.SHOW_HIDDEN] ?: true,
             backgroundPlayEnabled = prefs[Keys.BACKGROUND_PLAY] ?: true,
             autoPipEnabled = prefs[Keys.AUTO_PIP] ?: true,
+            autoRotateByVideo = prefs[Keys.AUTO_ROTATE_VIDEO] ?: true,
             ambientVisualizerEnabled = prefs[Keys.AMBIENT_VIS] ?: true,
             seekWatermarkEnabled = prefs[Keys.SEEK_WATERMARK] ?: true,
             swipeGesturesEnabled = prefs[Keys.SWIPE_GESTURES] ?: true,
@@ -106,8 +124,35 @@ class PreferencesRepository(private val context: Context) {
             hdrBoostEnabled = prefs[Keys.HDR_BOOST] ?: true,
             eqPreset = EqPreset.entries.firstOrNull { it.name == prefs[Keys.EQ_PRESET] } ?: EqPreset.HDR_CINEMA,
             bassBoostStrength = prefs[Keys.BASS_BOOST] ?: 350,
-            loudnessBoostMb = prefs[Keys.LOUDNESS_BOOST] ?: 0
+            loudnessBoostMb = prefs[Keys.LOUDNESS_BOOST] ?: 0,
+            folderViewMode = LibraryViewMode.entries.firstOrNull { it.name == prefs[Keys.FOLDER_VIEW_MODE] }
+                ?: LibraryViewMode.LIST,
+            fileViewMode = LibraryViewMode.entries.firstOrNull { it.name == prefs[Keys.FILE_VIEW_MODE] }
+                ?: LibraryViewMode.LIST,
+            displayOptions = LibraryDisplayOptions(
+                showSize = prefs[Keys.DISP_SIZE] ?: true,
+                showFileCount = prefs[Keys.DISP_COUNT] ?: true,
+                showFileTypes = prefs[Keys.DISP_TYPES] ?: true,
+                showCreatedDate = prefs[Keys.DISP_CREATED] ?: true,
+                showNewBadge = prefs[Keys.DISP_NEW_BADGE] ?: true,
+                showLastOpened = prefs[Keys.DISP_LAST_OPENED] ?: true,
+                showPath = prefs[Keys.DISP_PATH] ?: true
+            )
         )
+    }
+
+    val lastOpenedFlow: Flow<Map<String, Long>> = context.prismDataStore.data.map { prefs ->
+        val rawSet = prefs[Keys.LAST_OPENED_ENTRIES] ?: emptySet()
+        buildMap {
+            rawSet.forEach { entry ->
+                val idx = entry.lastIndexOf('|')
+                if (idx > 0) {
+                    val key = entry.substring(0, idx)
+                    val ts = entry.substring(idx + 1).toLongOrNull() ?: 0L
+                    if (ts > 0L) put(key, ts)
+                }
+            }
+        }
     }
 
     val flatColorFlow: Flow<FlatColorConfig> = context.prismDataStore.data.map { p ->
@@ -162,6 +207,24 @@ class PreferencesRepository(private val context: Context) {
         it[Keys.SAVED_STREAMS] ?: emptySet()
     }
 
+    val updateRepoFlow: Flow<String> = context.prismDataStore.data.map {
+        it[Keys.UPDATE_REPO] ?: ""
+    }
+
+    val themeBgOverridesFlow: Flow<Map<String, String>> = context.prismDataStore.data.map { prefs ->
+        val rawSet = prefs[Keys.THEME_BG_OVERRIDES] ?: emptySet()
+        buildMap {
+            rawSet.forEach { entry ->
+                val idx = entry.indexOf('|')
+                if (idx > 0) {
+                    val k = entry.substring(0, idx)
+                    val path = entry.substring(idx + 1)
+                    if (path.isNotBlank() && File(path).exists()) put(k, path)
+                }
+            }
+        }
+    }
+
     suspend fun setActiveTheme(themeId: AppThemeId) {
         if (themeId.isComingSoon) return
         context.prismDataStore.edit { it[Keys.ACTIVE_THEME] = themeId.name }
@@ -173,6 +236,7 @@ class PreferencesRepository(private val context: Context) {
                 showHiddenFolders = p[Keys.SHOW_HIDDEN] ?: true,
                 backgroundPlayEnabled = p[Keys.BACKGROUND_PLAY] ?: true,
                 autoPipEnabled = p[Keys.AUTO_PIP] ?: true,
+                autoRotateByVideo = p[Keys.AUTO_ROTATE_VIDEO] ?: true,
                 ambientVisualizerEnabled = p[Keys.AMBIENT_VIS] ?: true,
                 seekWatermarkEnabled = p[Keys.SEEK_WATERMARK] ?: true,
                 swipeGesturesEnabled = p[Keys.SWIPE_GESTURES] ?: true,
@@ -182,12 +246,26 @@ class PreferencesRepository(private val context: Context) {
                 hdrBoostEnabled = p[Keys.HDR_BOOST] ?: true,
                 eqPreset = EqPreset.entries.firstOrNull { it.name == p[Keys.EQ_PRESET] } ?: EqPreset.HDR_CINEMA,
                 bassBoostStrength = p[Keys.BASS_BOOST] ?: 350,
-                loudnessBoostMb = p[Keys.LOUDNESS_BOOST] ?: 0
+                loudnessBoostMb = p[Keys.LOUDNESS_BOOST] ?: 0,
+                folderViewMode = LibraryViewMode.entries.firstOrNull { it.name == p[Keys.FOLDER_VIEW_MODE] }
+                    ?: LibraryViewMode.LIST,
+                fileViewMode = LibraryViewMode.entries.firstOrNull { it.name == p[Keys.FILE_VIEW_MODE] }
+                    ?: LibraryViewMode.LIST,
+                displayOptions = LibraryDisplayOptions(
+                    showSize = p[Keys.DISP_SIZE] ?: true,
+                    showFileCount = p[Keys.DISP_COUNT] ?: true,
+                    showFileTypes = p[Keys.DISP_TYPES] ?: true,
+                    showCreatedDate = p[Keys.DISP_CREATED] ?: true,
+                    showNewBadge = p[Keys.DISP_NEW_BADGE] ?: true,
+                    showLastOpened = p[Keys.DISP_LAST_OPENED] ?: true,
+                    showPath = p[Keys.DISP_PATH] ?: true
+                )
             )
             val next = transform(current)
             p[Keys.SHOW_HIDDEN] = next.showHiddenFolders
             p[Keys.BACKGROUND_PLAY] = next.backgroundPlayEnabled
             p[Keys.AUTO_PIP] = next.autoPipEnabled
+            p[Keys.AUTO_ROTATE_VIDEO] = next.autoRotateByVideo
             p[Keys.AMBIENT_VIS] = next.ambientVisualizerEnabled
             p[Keys.SEEK_WATERMARK] = next.seekWatermarkEnabled
             p[Keys.SWIPE_GESTURES] = next.swipeGesturesEnabled
@@ -198,6 +276,38 @@ class PreferencesRepository(private val context: Context) {
             p[Keys.EQ_PRESET] = next.eqPreset.name
             p[Keys.BASS_BOOST] = next.bassBoostStrength
             p[Keys.LOUDNESS_BOOST] = next.loudnessBoostMb
+            p[Keys.FOLDER_VIEW_MODE] = next.folderViewMode.name
+            p[Keys.FILE_VIEW_MODE] = next.fileViewMode.name
+            p[Keys.DISP_SIZE] = next.displayOptions.showSize
+            p[Keys.DISP_COUNT] = next.displayOptions.showFileCount
+            p[Keys.DISP_TYPES] = next.displayOptions.showFileTypes
+            p[Keys.DISP_CREATED] = next.displayOptions.showCreatedDate
+            p[Keys.DISP_NEW_BADGE] = next.displayOptions.showNewBadge
+            p[Keys.DISP_LAST_OPENED] = next.displayOptions.showLastOpened
+            p[Keys.DISP_PATH] = next.displayOptions.showPath
+        }
+    }
+
+    suspend fun markOpened(vararg keys: String, timestampMs: Long = System.currentTimeMillis()) {
+        val validKeys = keys.filter { it.isNotBlank() }.toSet()
+        if (validKeys.isEmpty()) return
+        context.prismDataStore.edit { p ->
+            val currentMap = mutableMapOf<String, Long>()
+            (p[Keys.LAST_OPENED_ENTRIES] ?: emptySet()).forEach { entry ->
+                val idx = entry.lastIndexOf('|')
+                if (idx > 0) {
+                    val k = entry.substring(0, idx)
+                    val ts = entry.substring(idx + 1).toLongOrNull() ?: 0L
+                    if (ts > 0L) currentMap[k] = ts
+                }
+            }
+            validKeys.forEach { currentMap[it] = timestampMs }
+            val trimmed = currentMap.entries
+                .sortedByDescending { it.value }
+                .take(300)
+                .map { "${it.key}|${it.value}" }
+                .toSet()
+            p[Keys.LAST_OPENED_ENTRIES] = trimmed
         }
     }
 
@@ -287,6 +397,13 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setUpdateRepo(repo: String) {
+        context.prismDataStore.edit { p ->
+            val cleaned = repo.trim()
+            if (cleaned.isEmpty()) p.remove(Keys.UPDATE_REPO) else p[Keys.UPDATE_REPO] = cleaned
+        }
+    }
+
     suspend fun saveResumePosition(mediaId: String, positionMs: Long) {
         val key = longPreferencesKey("${Keys.RESUME_PREFIX}${mediaId.hashCode()}")
         context.prismDataStore.edit { it[key] = positionMs }
@@ -302,9 +419,37 @@ class PreferencesRepository(private val context: Context) {
         return result
     }
 
+    suspend fun copyThemeBgImageToInternal(themeId: AppThemeId, uri: Uri): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = File(context.filesDir, "theme_bg_overrides").apply { mkdirs() }
+                val prefix = "bg_${themeId.name.lowercase()}_"
+                val dest = File(dir, "${prefix}${System.currentTimeMillis()}.jpg")
+                dir.listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { it.delete() }
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output) }
+                } ?: return@withContext null
+                dest.absolutePath
+            }.getOrNull()
+        }
+
+    suspend fun setThemeBgOverride(themeId: AppThemeId, path: String?) {
+        context.prismDataStore.edit { p ->
+            val current = (p[Keys.THEME_BG_OVERRIDES] ?: emptySet())
+                .filterNot { it.startsWith("${themeId.name}|") }
+                .toMutableSet()
+            if (!path.isNullOrBlank()) {
+                current.add("${themeId.name}|$path")
+            }
+            p[Keys.THEME_BG_OVERRIDES] = current
+        }
+    }
+
     suspend fun resetAllCustomizations() {
         saveFlatColor(FlatColorConfig())
         saveCustomTheme(CustomThemeConfig())
+        context.prismDataStore.edit { it.remove(Keys.THEME_BG_OVERRIDES) }
         File(context.filesDir, "custom_themes").deleteRecursively()
+        File(context.filesDir, "theme_bg_overrides").deleteRecursively()
     }
 }

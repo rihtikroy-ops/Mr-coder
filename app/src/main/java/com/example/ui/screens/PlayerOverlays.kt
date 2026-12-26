@@ -221,7 +221,7 @@ fun SpeedDialog(
                             label = { Text("${spd}x", style = MaterialTheme.typography.labelMedium) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = theme.primary,
-                                selectedLabelColor = Color(0xFF060A12)
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                             )
                         )
                     }
@@ -257,7 +257,7 @@ fun EqualizerDialog(
                             label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = theme.primary,
-                                selectedLabelColor = Color(0xFF060A12)
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                             )
                         )
                     }

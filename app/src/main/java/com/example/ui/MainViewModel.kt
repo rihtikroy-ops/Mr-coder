@@ -5,7 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.PrismXApp
+import com.example.data.AppUpdateChecker
+import com.example.data.UpdateCheckState
 import com.example.model.AppThemeId
 import com.example.model.CustomSlot
 import com.example.model.CustomThemeConfig
@@ -21,6 +24,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.math.sin
@@ -49,6 +54,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val savedStreams: StateFlow<Set<String>> = prefs.savedStreamsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+    val updateRepo: StateFlow<String> = prefs.updateRepoFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    val lastOpenedMap: StateFlow<Map<String, Long>> = prefs.lastOpenedFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val themeBgOverrides: StateFlow<Map<String, String>> = prefs.themeBgOverridesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    private val _updateCheckState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    val updateCheckState: StateFlow<UpdateCheckState> = _updateCheckState.asStateFlow()
+
     val playbackState: StateFlow<PlaybackUiState> = SharedPlayerBridge.state
 
     private val _folders = MutableStateFlow<List<MediaFolder>>(emptyList())
@@ -70,13 +87,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isPlayerScreenOpen: StateFlow<Boolean> = _isPlayerScreenOpen.asStateFlow()
 
     init {
-        // Re-scan library whenever saved folders, streams, or hidden folder toggle changes
+        // Re-scan library ONLY when saved folders, streams, or hidden folder toggle actually changes!
+        // (Previously toggling view mode / EQ / bass slider needlessly re-scanned the entire phone!)
         viewModelScope.launch {
-            combine(savedFolders, savedStreams, settings) { f, s, cfg ->
-                Triple(f, s, cfg.showHiddenFolders)
-            }.collect { (treeUris, streams, showHidden) ->
-                SharedPlayerBridge.applySettings(settings.value)
+            combine(
+                savedFolders,
+                savedStreams,
+                settings.map { it.showHiddenFolders }.distinctUntilChanged()
+            ) { f, s, showHidden ->
+                Triple(f, s, showHidden)
+            }.distinctUntilChanged().collect { (treeUris, streams, showHidden) ->
                 refreshLibrary(treeUris, streams, showHidden)
+            }
+        }
+
+        // Apply AudioFx/EQ settings instantly without touching storage scan
+        viewModelScope.launch {
+            settings.collect { cfg ->
+                SharedPlayerBridge.applySettings(cfg)
+            }
+        }
+
+        // Merge lastOpened timestamps whenever DataStore finishes loading them
+        viewModelScope.launch {
+            lastOpenedMap.collect { opened ->
+                if (opened.isEmpty() || _folders.value.isEmpty()) return@collect
+                _folders.value = _folders.value.map { folder ->
+                    val mappedItems = folder.items.map { item ->
+                        val ts = opened[item.id] ?: 0L
+                        if (ts > item.lastOpenedMs) item.copy(lastOpenedMs = ts) else item
+                    }
+                    val folderTs = maxOf(
+                        folder.lastOpenedMs,
+                        opened[folder.path] ?: 0L,
+                        mappedItems.maxOfOrNull { it.lastOpenedMs } ?: 0L
+                    )
+                    folder.copy(items = mappedItems, lastOpenedMs = folderTs)
+                }
             }
         }
 
@@ -122,8 +169,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             _isScanning.value = true
-            _folders.value = scanner.scanAllFolders(treeUris, streams, showHidden)
+            val scanned = scanner.scanAllFolders(treeUris, streams, showHidden)
+            val opened = lastOpenedMap.value
+            _folders.value = scanned.map { folder ->
+                val mappedItems = folder.items.map { item ->
+                    val ts = opened[item.id] ?: 0L
+                    if (ts > 0L) item.copy(lastOpenedMs = ts) else item
+                }
+                val folderTs = maxOf(
+                    opened[folder.path] ?: 0L,
+                    mappedItems.maxOfOrNull { it.lastOpenedMs } ?: 0L
+                )
+                folder.copy(items = mappedItems, lastOpenedMs = folderTs)
+            }
             _isScanning.value = false
+        }
+    }
+
+    fun onFolderOpened(folder: MediaFolder) {
+        val now = System.currentTimeMillis()
+        _folders.value = _folders.value.map {
+            if (it.path == folder.path) it.copy(lastOpenedMs = now) else it
+        }
+        viewModelScope.launch {
+            prefs.markOpened(folder.path, timestampMs = now)
         }
     }
 
@@ -183,6 +252,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playMedia(items: List<MediaItemModel>, startIndex: Int) {
         if (items.isEmpty()) return
+        val active = items.getOrNull(startIndex.coerceIn(0, items.lastIndex))
+        if (active != null) {
+            val now = System.currentTimeMillis()
+            _folders.value = _folders.value.map { folder ->
+                if (folder.path == active.folderPath || folder.items.any { it.id == active.id }) {
+                    folder.copy(
+                        lastOpenedMs = now,
+                        items = folder.items.map { if (it.id == active.id) it.copy(lastOpenedMs = now) else it }
+                    )
+                } else folder
+            }
+            viewModelScope.launch {
+                prefs.markOpened(active.id, active.folderPath, timestampMs = now)
+            }
+        }
         SharedPlayerBridge.playList(
             context = app,
             items = items,
@@ -252,6 +336,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setThemeCustomBackground(themeId: AppThemeId, uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = prefs.copyThemeBgImageToInternal(themeId, uri)
+            if (savedPath != null) {
+                prefs.setThemeBgOverride(themeId, savedPath)
+                if (themeId == AppThemeId.CUSTOM_STUDIO) {
+                    prefs.saveCustomTheme(customThemeConfig.value.copy(backgroundImagePath = savedPath))
+                }
+                postMessage("Custom background applied to ${themeId.title}")
+            } else {
+                postMessage("Could not load selected image")
+            }
+        }
+    }
+
+    fun clearThemeCustomBackground(themeId: AppThemeId) {
+        viewModelScope.launch {
+            prefs.setThemeBgOverride(themeId, null)
+            if (themeId == AppThemeId.CUSTOM_STUDIO) {
+                prefs.saveCustomTheme(customThemeConfig.value.copy(backgroundImagePath = null))
+            }
+            postMessage("${themeId.title} reset to default background")
+        }
+    }
+
     fun updateSettings(transform: (PlayerSettings) -> PlayerSettings) {
         viewModelScope.launch {
             prefs.updateSettings(transform)
@@ -264,6 +373,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             prefs.resetAllCustomizations()
             postMessage("Theme customizations reset to default")
         }
+    }
+
+    fun saveUpdateRepo(repo: String) {
+        val normalized = AppUpdateChecker.normalizeRepo(repo)
+        viewModelScope.launch {
+            prefs.setUpdateRepo(normalized)
+        }
+    }
+
+    fun checkForUpdates(repoOverride: String? = null) {
+        if (_updateCheckState.value is UpdateCheckState.Checking) return
+        val raw = repoOverride ?: updateRepo.value
+        val normalized = AppUpdateChecker.normalizeRepo(raw)
+        viewModelScope.launch {
+            if (normalized.isBlank()) {
+                _updateCheckState.value = UpdateCheckState.Checking
+                kotlinx.coroutines.delay(350L)
+                _updateCheckState.value = UpdateCheckState.LiveAppReady(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    appUrl = AppUpdateChecker.DEFAULT_APP_UPDATE_URL,
+                    message = "Latest build link is pre-configured. Every fix & feature updates automatically on this live link."
+                )
+                postMessage("Latest build is ready to open!")
+                return@launch
+            }
+            prefs.setUpdateRepo(normalized)
+            _updateCheckState.value = UpdateCheckState.Checking
+            val result = AppUpdateChecker.checkLatestRelease(
+                rawRepo = normalized,
+                currentVersionName = BuildConfig.VERSION_NAME
+            )
+            _updateCheckState.value = result
+            when (result) {
+                is UpdateCheckState.UpdateAvailable -> {
+                    postMessage("New update ${result.latestTag} is ready to install!")
+                }
+                is UpdateCheckState.UpToDate -> {
+                    postMessage("You're already on the latest version (v${result.currentVersion})")
+                }
+                is UpdateCheckState.Error -> {
+                    postMessage(result.message)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun dismissUpdateState() {
+        _updateCheckState.value = UpdateCheckState.Idle
     }
 
     fun postMessage(msg: String) {

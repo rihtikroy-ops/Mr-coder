@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
@@ -34,7 +35,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.UpdateCheckState
 import com.example.model.EqPreset
 import com.example.model.PlayerSettings
 import com.example.ui.components.PrismActionButton
@@ -53,10 +54,18 @@ import com.example.ui.theme.LocalPrismTheme
 @Composable
 fun SettingsScreen(
     settings: PlayerSettings,
+    updateRepo: String,
+    updateCheckState: UpdateCheckState,
+    hasAllFilesAccess: Boolean = true,
+    onRequestAllFilesAccess: () -> Unit = {},
     onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
     onOpenThemes: () -> Unit,
     onResetThemes: () -> Unit,
     onRequestVisualizerPermission: () -> Unit,
+    onSaveUpdateRepo: (String) -> Unit,
+    onCheckForUpdates: (String) -> Unit,
+    onDismissUpdateState: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPrismTheme.current
@@ -88,14 +97,51 @@ fun SettingsScreen(
 
         item {
             PrismSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                SettingsToggleRow(
-                    icon = if (settings.showHiddenFolders) Icons.Rounded.Visibility else Icons.Rounded.FolderOff,
-                    title = "Show Hidden Folders (starting with .)",
-                    subtitle = "ON by default — turn off to hide dot-prefixed folders like .secret or .nomedia",
-                    checked = settings.showHiddenFolders,
-                    testTag = "setting_show_hidden_toggle",
-                    onToggle = { enabled -> onUpdateSettings { it.copy(showHiddenFolders = enabled) } }
-                )
+                Column {
+                    SettingsToggleRow(
+                        icon = if (settings.showHiddenFolders) Icons.Rounded.Visibility else Icons.Rounded.FolderOff,
+                        title = "Show Hidden Folders (starting with .)",
+                        subtitle = "ON by default — turn off to hide dot-prefixed folders like .secret or .nomedia",
+                        checked = settings.showHiddenFolders,
+                        testTag = "setting_show_hidden_toggle",
+                        onToggle = { enabled -> onUpdateSettings { it.copy(showHiddenFolders = enabled) } }
+                    )
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (hasAllFilesAccess) "All Files Access: ON" else "All Files Access: OFF",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (hasAllFilesAccess) theme.accent else theme.primary
+                                )
+                                Text(
+                                    text = if (hasAllFilesAccess) {
+                                        "Auto-scanning all .dot hidden files & folders across device storage."
+                                    } else {
+                                        "Required on Android 11+ to auto-show .dot hidden videos & music."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = theme.textSecondary
+                                )
+                            }
+                            if (!hasAllFilesAccess) {
+                                PrismActionButton(
+                                    label = "Enable",
+                                    icon = Icons.Rounded.Visibility,
+                                    onClick = onRequestAllFilesAccess,
+                                    filled = true,
+                                    modifier = Modifier.testTag("setting_all_files_access_btn")
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -121,6 +167,14 @@ fun SettingsScreen(
                         checked = settings.autoPipEnabled,
                         testTag = "setting_auto_pip_toggle",
                         onToggle = { enabled -> onUpdateSettings { it.copy(autoPipEnabled = enabled) } }
+                    )
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.ScreenRotation,
+                        title = "Auto-Rotate by Video Orientation",
+                        subtitle = "Rotate screen to match landscape/portrait videos even if phone Auto-Rotate is OFF",
+                        checked = settings.autoRotateByVideo,
+                        testTag = "setting_auto_rotate_video_toggle",
+                        onToggle = { enabled -> onUpdateSettings { it.copy(autoRotateByVideo = enabled) } }
                     )
                 }
             }
@@ -172,7 +226,7 @@ fun SettingsScreen(
                                     label = { Text("${sec}s") },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = theme.primary,
-                                        selectedLabelColor = Color(0xFF060A12)
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                     )
                                 )
                             }
@@ -211,7 +265,7 @@ fun SettingsScreen(
                                     label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = theme.primary,
-                                        selectedLabelColor = Color(0xFF060A12)
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                     )
                                 )
                             }
@@ -260,16 +314,29 @@ fun SettingsScreen(
         }
 
         item {
-            PrismSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PrismText("PrismX Player v1.0", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Powered by Media3 ExoPlayer • Material 3 • 10 Live Themes • Zero-permission Photo Picker & SAF folder scanning.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = theme.textSecondary
-                    )
-                }
-            }
+            SectionHeader("UPDATES & RELEASES")
+        }
+
+        item {
+            UpdatesSectionCard(
+                savedRepo = updateRepo,
+                state = updateCheckState,
+                onSaveRepo = onSaveUpdateRepo,
+                onCheckUpdates = onCheckForUpdates,
+                onDismiss = onDismissUpdateState,
+                onShowMessage = onShowMessage
+            )
+        }
+
+        item {
+            SectionHeader("ABOUT MR PLAYER 2.0")
+        }
+
+        item {
+            AboutSectionCard(
+                updateRepo = updateRepo,
+                onShowMessage = onShowMessage
+            )
         }
     }
 }
@@ -312,8 +379,9 @@ private fun SettingsToggleRow(
             checked = checked,
             onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF060A12),
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                 checkedTrackColor = theme.primary,
+                uncheckedThumbColor = if (theme.isLightSurface) Color.White else MaterialTheme.colorScheme.outline,
                 uncheckedTrackColor = theme.surface
             ),
             modifier = Modifier.testTag(testTag)

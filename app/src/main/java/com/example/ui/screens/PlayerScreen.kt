@@ -60,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -150,9 +151,58 @@ fun PlayerScreen(
     var showSleepDialog by remember { mutableStateOf(false) }
     var showTracksDialog by remember { mutableStateOf(false) }
     var isLandscape by remember { mutableStateOf(false) }
+    var manualOrientationOverride by remember(playbackState.currentItem?.id) {
+        mutableStateOf<Boolean?>(null)
+    }
 
     // Double-tap visual feedback
     var doubleTapHint by remember { mutableStateOf<String?>(null) }
+
+    val isAudioOnly = playbackState.currentItem?.kind == MediaKind.AUDIO
+
+    // Restore normal system orientation when leaving the player screen
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    // Automatically rotate screen strictly based on video orientation (works even when system Auto-Rotate is OFF!)
+    LaunchedEffect(
+        playbackState.currentItem?.id,
+        playbackState.videoWidth,
+        playbackState.videoHeight,
+        isAudioOnly,
+        settings.autoRotateByVideo,
+        isInPipMode,
+        manualOrientationOverride
+    ) {
+        if (isInPipMode || activity == null) return@LaunchedEffect
+        val override = manualOrientationOverride
+        when {
+            override != null -> {
+                isLandscape = override
+                activity.requestedOrientation = if (override) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+            }
+            isAudioOnly -> {
+                isLandscape = false
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            settings.autoRotateByVideo && playbackState.videoWidth > 0 && playbackState.videoHeight > 0 -> {
+                val shouldLandscape = playbackState.videoWidth > playbackState.videoHeight
+                isLandscape = shouldLandscape
+                activity.requestedOrientation = if (shouldLandscape) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+            }
+        }
+    }
 
     BackHandler {
         if (isLocked) {
@@ -175,8 +225,6 @@ fun PlayerScreen(
             doubleTapHint = null
         }
     }
-
-    val isAudioOnly = playbackState.currentItem?.kind == MediaKind.AUDIO
 
     Box(
         modifier = modifier
@@ -464,7 +512,7 @@ fun PlayerScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             PrismText(
-                                text = playbackState.currentItem?.title ?: "PrismX HDR Player",
+                                text = playbackState.currentItem?.title ?: "Mr Player 2.0",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = Color.White,
                                 isHeroTitle = true
@@ -503,8 +551,10 @@ fun PlayerScreen(
 
                         IconButton(
                             onClick = {
-                                isLandscape = !isLandscape
-                                activity?.requestedOrientation = if (isLandscape) {
+                                val next = !isLandscape
+                                manualOrientationOverride = next
+                                isLandscape = next
+                                activity?.requestedOrientation = if (next) {
                                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                 } else {
                                     ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -639,7 +689,7 @@ fun PlayerScreen(
                                     Icon(
                                         imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                         contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                        tint = Color(0xFF060A12),
+                                        tint = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(36.dp)
                                     )
                                 }

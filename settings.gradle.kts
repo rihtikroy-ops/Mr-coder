@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "PrismX Player"
+rootProject.name = "Mr Player 2.0"
 
 include(":app")

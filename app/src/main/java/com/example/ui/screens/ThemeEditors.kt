@@ -265,7 +265,7 @@ fun CustomStudioEditorCard(
                             .testTag("pick_slot_${slot.name.lowercase()}")
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                            Text("Gallery", style = MaterialTheme.typography.labelLarge, color = Color(0xFF060A12), fontWeight = FontWeight.Bold)
+                            Text("Gallery", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                         }
                     }
                     if (!imgPath.isNullOrBlank()) {

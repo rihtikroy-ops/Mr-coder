@@ -1,16 +1,13 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,13 +25,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,41 +63,87 @@ import com.example.ui.components.PrismActionButton
 import com.example.ui.components.PrismSurfaceCard
 import com.example.ui.components.PrismText
 import com.example.ui.theme.LocalPrismTheme
+import java.io.File
+
+private fun defaultBgResFor(themeId: AppThemeId): Int? = when (themeId) {
+    AppThemeId.FLAT_COLOR -> R.drawable.img_theme_flat
+    AppThemeId.NEON_GLOW -> R.drawable.img_theme_neon
+    AppThemeId.FROSTY_GLASS -> R.drawable.img_theme_frost
+    AppThemeId.ANIMATED_UI -> R.drawable.img_theme_animated
+    AppThemeId.LIQUID_GLASS -> R.drawable.img_theme_liquid_glass
+    AppThemeId.LAVA_HOT -> R.drawable.img_theme_lava
+    AppThemeId.CUSTOM_STUDIO -> R.drawable.img_theme_flat
+    AppThemeId.AMBIENT_SYNC -> R.drawable.img_theme_ambient
+    AppThemeId.SUNSET_TROPICAL -> R.drawable.img_theme_sunset_tropical
+    AppThemeId.COMING_SOON -> null
+}
 
 @Composable
 fun ThemesScreen(
     activeTheme: AppThemeId,
     flatConfig: FlatColorConfig,
     customConfig: CustomThemeConfig,
+    themeBgOverrides: Map<String, String>,
     onSelectTheme: (AppThemeId) -> Unit,
     onUpdateFlat: (FlatColorConfig) -> Unit,
     onUpdateCustom: (CustomThemeConfig) -> Unit,
-    onPickSlotImage: (CustomSlot, android.net.Uri) -> Unit,
+    onPickSlotImage: (CustomSlot, Uri) -> Unit,
     onClearSlotImage: (CustomSlot) -> Unit,
+    onPickThemeBg: (AppThemeId, Uri) -> Unit,
+    onClearThemeBg: (AppThemeId) -> Unit,
     onResetThemes: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPrismTheme.current
     var showFlatEditor by remember { mutableStateOf(false) }
     var showCustomEditor by remember { mutableStateOf(false) }
 
+    val customBgPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickThemeBg(activeTheme, uri)
+        }
+    }
+
+    BackHandler { onBack() }
+
+    val activeOverridePath = themeBgOverrides[activeTheme.name]
+        ?: if (activeTheme == AppThemeId.CUSTOM_STUDIO) customConfig.backgroundImagePath else null
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Column {
-                PrismText(
-                    text = "10 Live Themes Studio",
-                    style = MaterialTheme.typography.headlineMedium,
-                    isHeroTitle = true
-                )
-                Text(
-                    text = "Instant full-app restyling — every button, folder, menu, slider & text",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = theme.textSecondary
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("themes_back_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to Settings",
+                        tint = theme.textPrimary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    PrismText(
+                        text = "10 Live Themes Studio",
+                        style = MaterialTheme.typography.headlineMedium,
+                        isHeroTitle = true
+                    )
+                    Text(
+                        text = "Instant full-app restyling, default wallpapers & custom backgrounds",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = theme.textSecondary
+                    )
+                }
             }
         }
 
@@ -111,7 +158,7 @@ fun ThemesScreen(
                         showFlatEditor = !showFlatEditor
                         showCustomEditor = false
                     },
-                    filled = activeTheme == AppThemeId.FLAT_COLOR,
+                    filled = activeTheme == AppThemeId.FLAT_COLOR || theme.liquidEnabled,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("open_flat_editor_btn")
@@ -125,10 +172,108 @@ fun ThemesScreen(
                         showFlatEditor = false
                     },
                     filled = activeTheme == AppThemeId.CUSTOM_STUDIO,
+                    secondaryGlow = theme.liquidEnabled && activeTheme != AppThemeId.CUSTOM_STUDIO,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("open_custom_editor_btn")
                 )
+            }
+        }
+
+        // Active Theme Background Image Manager (Default + Custom Photo Picker for EVERY theme!)
+        item {
+            PrismSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("theme_bg_picker_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 64.dp, height = 84.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, theme.borderColor, RoundedCornerShape(12.dp))
+                        ) {
+                            val bgModel: Any? = if (!activeOverridePath.isNullOrBlank()) {
+                                File(activeOverridePath)
+                            } else {
+                                defaultBgResFor(activeTheme)
+                            }
+                            if (bgModel != null) {
+                                AsyncImage(
+                                    model = bgModel,
+                                    contentDescription = "${activeTheme.title} background",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PrismText(
+                                    text = "${activeTheme.title} Wallpaper",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = theme.primary.copy(alpha = 0.2f)
+                                ) {
+                                    Text(
+                                        text = if (!activeOverridePath.isNullOrBlank()) "CUSTOM" else "DEFAULT",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = theme.primary,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Every theme ships with its own default wallpaper. Pick any photo from your gallery as a custom background.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = theme.textSecondary
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        PrismActionButton(
+                            label = "Custom Background",
+                            icon = Icons.Rounded.Image,
+                            onClick = {
+                                customBgPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            filled = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pick_theme_bg_btn")
+                        )
+                        if (!activeOverridePath.isNullOrBlank()) {
+                            PrismActionButton(
+                                label = "Default",
+                                icon = Icons.Rounded.RestartAlt,
+                                onClick = { onClearThemeBg(activeTheme) },
+                                filled = false,
+                                modifier = Modifier.testTag("reset_theme_bg_btn")
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -158,9 +303,12 @@ fun ThemesScreen(
 
         // Theme cards 1–10
         items(AppThemeId.entries, key = { it.name }) { item ->
+            val overrideForCard = themeBgOverrides[item.name]
+                ?: if (item == AppThemeId.CUSTOM_STUDIO) customConfig.backgroundImagePath else null
             ThemeShowcaseCard(
                 themeId = item,
                 isActive = activeTheme == item,
+                customBgPath = overrideForCard,
                 onClick = {
                     if (item.isComingSoon) {
                         onSelectTheme(item)
@@ -184,6 +332,7 @@ fun ThemesScreen(
 private fun ThemeShowcaseCard(
     themeId: AppThemeId,
     isActive: Boolean,
+    customBgPath: String?,
     onClick: () -> Unit
 ) {
     val activeSpec = LocalPrismTheme.current
@@ -194,7 +343,7 @@ private fun ThemeShowcaseCard(
             AppThemeId.NEON_GLOW -> Brush.linearGradient(listOf(Color(0xFF00FFF0), Color(0xFFFF00E6), Color(0xFF39FF14)))
             AppThemeId.FROSTY_GLASS -> Brush.linearGradient(listOf(Color(0xFF7BE8FF), Color(0xFFE6FAFF), Color(0xFF184E77)))
             AppThemeId.ANIMATED_UI -> Brush.linearGradient(listOf(Color(0xFFB366FF), Color(0xFFFF3D9A), Color(0xFF00F0FF)))
-            AppThemeId.LIQUID_GLASS -> Brush.linearGradient(listOf(Color(0xFF09395C), Color(0xFF6CF7FF), Color(0xFF8FB0FF)))
+            AppThemeId.LIQUID_GLASS -> Brush.linearGradient(listOf(Color(0xFFF3EBE2), Color(0xFF917BFF), Color(0xFF4CEAE0)))
             AppThemeId.LAVA_HOT -> Brush.linearGradient(listOf(Color(0xFF2B0802), Color(0xFFFF5E1A), Color(0xFFFFD54F)))
             AppThemeId.CUSTOM_STUDIO -> Brush.linearGradient(listOf(Color(0xFFFF6EC4), Color(0xFF7873F5), Color(0xFF42E695)))
             AppThemeId.AMBIENT_SYNC -> Brush.linearGradient(listOf(Color(0xFF00F5D4), Color(0xFF9B5DE5), Color(0xFFF15BB5)))
@@ -203,11 +352,10 @@ private fun ThemeShowcaseCard(
         }
     }
 
-    val previewImageRes = when (themeId) {
-        AppThemeId.FROSTY_GLASS -> R.drawable.img_theme_frost
-        AppThemeId.LAVA_HOT -> R.drawable.img_theme_lava
-        AppThemeId.SUNSET_TROPICAL -> R.drawable.img_theme_sunset_tropical
-        else -> null
+    val previewModel: Any? = if (!customBgPath.isNullOrBlank()) {
+        File(customBgPath)
+    } else {
+        defaultBgResFor(themeId)
     }
 
     PrismSurfaceCard(
@@ -222,7 +370,7 @@ private fun ThemeShowcaseCard(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Theme live preview swatch
+            // Theme live preview swatch (real default wallpaper OR user custom photo!)
             Box(
                 modifier = Modifier
                     .size(width = 78.dp, height = 60.dp)
@@ -235,14 +383,21 @@ private fun ThemeShowcaseCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (previewImageRes != null) {
+                if (previewModel != null) {
                     AsyncImage(
-                        model = previewImageRes,
+                        model = previewModel,
                         contentDescription = themeId.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    Box(Modifier.fillMaxSize().background(Color(0x44000000)))
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                if (themeId == AppThemeId.LIQUID_GLASS && customBgPath.isNullOrBlank()) Color(0x28FFFFFF)
+                                else Color(0x44000000)
+                            )
+                    )
                 }
                 if (themeId.isComingSoon) {
                     Icon(Icons.Rounded.LockClock, contentDescription = "Coming soon", tint = Color.White)
@@ -250,7 +405,7 @@ private fun ThemeShowcaseCard(
                     Text(
                         text = "#${themeId.number}",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
+                        color = if (themeId == AppThemeId.LIQUID_GLASS && customBgPath.isNullOrBlank()) Color(0xFF121621) else Color.White
                     )
                 }
             }
@@ -270,6 +425,19 @@ private fun ThemeShowcaseCard(
                                 "SOON",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = activeSpec.secondary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (!customBgPath.isNullOrBlank()) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = activeSpec.primary.copy(alpha = 0.20f)
+                        ) {
+                            Text(
+                                "CUSTOM BG",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = activeSpec.primary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }

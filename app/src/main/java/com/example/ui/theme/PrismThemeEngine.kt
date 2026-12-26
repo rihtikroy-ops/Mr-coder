@@ -6,6 +6,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -52,6 +53,7 @@ data class PrismThemeSpec(
     val liquidEnabled: Boolean = false,
     val lavaEnabled: Boolean = false,
     val ambientReactive: Boolean = false,
+    val isLightSurface: Boolean = false,
     val cornerRadius: Dp = 18.dp,
     val depthElevation: Dp = 6.dp,
     val gradientAngleDeg: Float = 135f,
@@ -62,6 +64,7 @@ data class PrismThemeSpec(
     val customButtonImagePath: String? = null,
     val customFolderImagePath: String? = null,
     val customMenuImagePath: String? = null,
+    val customBgOverridePath: String? = null,
     val ambientPulse: Float = 0f,
     val useFlatGradient: Boolean = true
 ) {
@@ -102,9 +105,11 @@ fun buildPrismThemeSpec(
     flat: FlatColorConfig,
     custom: CustomThemeConfig,
     ambientHue: Float,
-    ambientPulse: Float
+    ambientPulse: Float,
+    themeBgOverrides: Map<String, String> = emptyMap()
 ): PrismThemeSpec {
-    return when (themeId) {
+    val overridePath = themeBgOverrides[themeId.name]?.takeIf { it.isNotBlank() }
+    val rawSpec = when (themeId) {
         AppThemeId.FLAT_COLOR -> PrismThemeSpec(
             id = themeId,
             primary = Color(flat.primaryHex),
@@ -129,142 +134,147 @@ fun buildPrismThemeSpec(
             cornerRadius = flat.cornerRadiusDp.dp,
             depthElevation = flat.shadeDepthDp.dp,
             gradientAngleDeg = flat.gradientAngleDeg,
-            useFlatGradient = flat.useGradient
+            useFlatGradient = flat.useGradient,
+            backgroundDrawableRes = R.drawable.img_theme_flat
         )
 
         AppThemeId.NEON_GLOW -> PrismThemeSpec(
             id = themeId,
-            primary = Color(0xFF00FFF0),
-            secondary = Color(0xFFFF00E6),
-            accent = Color(0xFF39FF14),
-            background = Color(0xFF02030A),
-            bgGradientStart = Color(0xFF04091A),
-            bgGradientEnd = Color(0xFF190324),
-            surface = Color(0xCC060B18),
-            card = Color(0xA6080D1E),
-            headerBg = Color(0xBD040814),
-            footerBg = Color(0xCC040814),
-            menuBg = Color(0xF5090E22),
-            textPrimary = Color(0xFFE8FFFE),
-            textSecondary = Color(0xFF7CFBF2),
-            folderColor = Color(0xFFFF00E6),
-            sliderActive = Color(0xFF00FFF0),
-            sliderThumb = Color(0xFF39FF14),
-            sliderTrack = Color(0xFF1C2942),
-            borderColor = Color(0xFF00FFF0),
-            glowColor = Color(0xFF00FFF0),
+            primary = Color(0xFF00FFF5),
+            secondary = Color(0xFFFF00EE),
+            accent = Color(0xFF40FF1A),
+            background = Color(0xFF010105),
+            bgGradientStart = Color(0xFF02040D),
+            bgGradientEnd = Color(0xFF0D0114),
+            surface = Color(0xDB03050C),
+            card = Color(0xD403050C),
+            headerBg = Color(0xE0020309),
+            footerBg = Color(0xE8020309),
+            menuBg = Color(0xFA040612),
+            textPrimary = Color(0xFFF2FFFF),
+            textSecondary = Color(0xFF8CFFF9),
+            folderColor = Color(0xFFFF00EE),
+            sliderActive = Color(0xFF00FFF5),
+            sliderThumb = Color(0xFF40FF1A),
+            sliderTrack = Color(0xFF141D30),
+            borderColor = Color(0xFF00FFF5),
+            glowColor = Color(0xFF00FFF5),
             glowEnabled = true,
             cornerRadius = 18.dp,
-            depthElevation = 14.dp
+            depthElevation = 18.dp,
+            backgroundDrawableRes = R.drawable.img_theme_neon
         )
 
         AppThemeId.FROSTY_GLASS -> PrismThemeSpec(
             id = themeId,
-            primary = Color(0xFF8BEFFF),
-            secondary = Color(0xFFD6F4FF),
-            accent = Color(0xFFFFFFFF),
-            background = Color(0xFF09223B),
-            bgGradientStart = Color(0xFF0C345E),
-            bgGradientEnd = Color(0xFF16608F),
-            surface = Color(0x36DFF6FF),
-            card = Color(0x28CBEFFF),
-            headerBg = Color(0x2ED9F3FF),
-            footerBg = Color(0x33D9F3FF),
-            menuBg = Color(0xD90E3354),
-            textPrimary = Color(0xFFF6FDFF),
-            textSecondary = Color(0xFFCDEEFF),
-            folderColor = Color(0xFFA6EDFF),
-            sliderActive = Color(0xFF8BEFFF),
+            primary = Color(0xFF7AEBFF),
+            secondary = Color(0xFFBDF2FF),
+            accent = Color(0xFFE6FAFF),
+            background = Color(0xFF041424),
+            bgGradientStart = Color(0xFF062038),
+            bgGradientEnd = Color(0xFF0B3A5C),
+            surface = Color(0x1E082A48),
+            card = Color(0x16092C4A),
+            headerBg = Color(0x2007233C),
+            footerBg = Color(0x2807233C),
+            menuBg = Color(0xEB071F36),
+            textPrimary = Color(0xFFFFFFFF),
+            textSecondary = Color(0xFFD9F3FF),
+            folderColor = Color(0xFF8BEFFF),
+            sliderActive = Color(0xFF7AEBFF),
             sliderThumb = Color(0xFFFFFFFF),
-            sliderTrack = Color(0x4DFFFFFF),
-            borderColor = Color(0xB8F0FCFF),
-            glowColor = Color(0xFFA8F2FF),
+            sliderTrack = Color(0x388BEFFF),
+            borderColor = Color(0xB8C7F5FF),
+            glowColor = Color(0xFF80EEFF),
             glassEnabled = true,
             cornerRadius = 24.dp,
-            depthElevation = 12.dp,
+            depthElevation = 14.dp,
             backgroundDrawableRes = R.drawable.img_theme_frost
         )
 
         AppThemeId.ANIMATED_UI -> PrismThemeSpec(
             id = themeId,
-            primary = Color(0xFFB366FF),
-            secondary = Color(0xFF00F0FF),
-            accent = Color(0xFFFF3D9A),
-            background = Color(0xFF08051A),
-            bgGradientStart = Color(0xFF220A4B),
-            bgGradientEnd = Color(0xFF062E4E),
-            surface = Color(0x661C1248),
-            card = Color(0x521E154A),
-            headerBg = Color(0x59120B32),
-            footerBg = Color(0x66120B32),
-            menuBg = Color(0xEE18103D),
-            textPrimary = Color(0xFFFAF5FF),
-            textSecondary = Color(0xFFD2C4FF),
-            folderColor = Color(0xFF00F0FF),
-            sliderActive = Color(0xFFFF3D9A),
-            sliderThumb = Color(0xFF00F0FF),
-            sliderTrack = Color(0x4DFFFFFF),
-            borderColor = Color(0xFFB366FF),
-            glowColor = Color(0xFFB366FF),
+            primary = Color(0xFFC266FF),
+            secondary = Color(0xFF00F6FF),
+            accent = Color(0xFFFF389C),
+            background = Color(0xFF050314),
+            bgGradientStart = Color(0xFF1A073D),
+            bgGradientEnd = Color(0xFF042240),
+            surface = Color(0x66120B32),
+            card = Color(0x52120B32),
+            headerBg = Color(0x5E0E0828),
+            footerBg = Color(0x700E0828),
+            menuBg = Color(0xF2120A30),
+            textPrimary = Color(0xFFFFFFFF),
+            textSecondary = Color(0xFFDCCBFF),
+            folderColor = Color(0xFF00F6FF),
+            sliderActive = Color(0xFFFF389C),
+            sliderThumb = Color(0xFF00F6FF),
+            sliderTrack = Color(0x45FFFFFF),
+            borderColor = Color(0xFFC266FF),
+            glowColor = Color(0xFFC266FF),
             animatedEnabled = true,
             glowEnabled = true,
             glassEnabled = true,
             cornerRadius = 22.dp,
-            depthElevation = 12.dp
+            depthElevation = 14.dp,
+            backgroundDrawableRes = R.drawable.img_theme_animated
         )
 
         AppThemeId.LIQUID_GLASS -> PrismThemeSpec(
             id = themeId,
-            primary = Color(0xFF6CF7FF),
-            secondary = Color(0xFF8FB0FF),
-            accent = Color(0xFFE0FFFF),
-            background = Color(0xFF061B2E),
-            bgGradientStart = Color(0xFF09395C),
-            bgGradientEnd = Color(0xFF10285C),
-            surface = Color(0x22FFFFFF),
-            card = Color(0x1CFFFFFF),
-            headerBg = Color(0x1CFFFFFF),
-            footerBg = Color(0x24FFFFFF),
-            menuBg = Color(0xCC0A2842),
-            textPrimary = Color(0xFFFFFFFF),
-            textSecondary = Color(0xFFCDEEFB),
-            folderColor = Color(0xFF7BF6FF),
-            sliderActive = Color(0xFF6CF7FF),
+            primary = Color(0xFF6B4EFF),
+            secondary = Color(0xFF14CFCB),
+            accent = Color(0xFFCB6BFF),
+            background = Color(0xFFCDCBD2),
+            bgGradientStart = Color(0xFFEDE2D6),
+            bgGradientEnd = Color(0xFF4F607A),
+            surface = Color(0x0AFFFFFF),
+            card = Color(0x06FFFFFF),
+            headerBg = Color(0x06FFFFFF),
+            footerBg = Color(0x0CFFFFFF),
+            menuBg = Color(0xE6F4F6FA),
+            textPrimary = Color(0xFF080B12),
+            textSecondary = Color(0xFF1E2636),
+            folderColor = Color(0xFF6B4EFF),
+            sliderActive = Color(0xFF6B4EFF),
             sliderThumb = Color(0xFFFFFFFF),
-            sliderTrack = Color(0x3DFFFFFF),
-            borderColor = Color(0xB8E6FCFF),
-            glowColor = Color(0xFF6CF7FF),
+            sliderTrack = Color(0x28FFFFFF),
+            borderColor = Color(0xF5FFFFFF),
+            glowColor = Color(0xFF6B4EFF),
             glassEnabled = true,
             liquidEnabled = true,
-            cornerRadius = 28.dp,
-            depthElevation = 16.dp
+            isLightSurface = true,
+            cornerRadius = 26.dp,
+            depthElevation = 16.dp,
+            backgroundDrawableRes = R.drawable.img_theme_liquid_glass
         )
 
         AppThemeId.LAVA_HOT -> PrismThemeSpec(
             id = themeId,
             primary = Color(0xFFFF6D1A),
-            secondary = Color(0xFFFFC800),
-            accent = Color(0xFFFF2400),
-            background = Color(0xFF140301),
-            bgGradientStart = Color(0xFF3A0902),
-            bgGradientEnd = Color(0xFF140201),
-            surface = Color(0x782B0903),
-            card = Color(0x66360C04),
-            headerBg = Color(0x75210602),
-            footerBg = Color(0x881C0402),
-            menuBg = Color(0xF02E0904),
-            textPrimary = Color(0xFFFFF5EC),
-            textSecondary = Color(0xFFFFC29E),
-            folderColor = Color(0xFFFFAA00),
+            secondary = Color(0xFFFFCC00),
+            accent = Color(0xFFFF2200),
+            background = Color(0xFF0E0201),
+            bgGradientStart = Color(0xFF280601),
+            bgGradientEnd = Color(0xFF0C0100),
+            surface = Color(0xDD140806),
+            card = Color(0xE6180A07),
+            headerBg = Color(0xDE130705),
+            footerBg = Color(0xEC110604),
+            menuBg = Color(0xF51A0906),
+            textPrimary = Color(0xFFFFF8F0),
+            textSecondary = Color(0xFFFFC9A6),
+            folderColor = Color(0xFFFFAE14),
             sliderActive = Color(0xFFFF6D1A),
-            sliderThumb = Color(0xFFFFF04D),
-            sliderTrack = Color(0xFF5A1D10),
-            borderColor = Color(0xFFFF8800),
+            sliderThumb = Color(0xFFFFF266),
+            sliderTrack = Color(0xFF47160B),
+            borderColor = Color(0xFFFF7A00),
             glowColor = Color(0xFFFF4500),
             glowEnabled = true,
             lavaEnabled = true,
             cornerRadius = 20.dp,
-            depthElevation = 14.dp,
+            depthElevation = 16.dp,
             backgroundDrawableRes = R.drawable.img_theme_lava
         )
 
@@ -297,7 +307,8 @@ fun buildPrismThemeSpec(
             customFooterImagePath = custom.footerImagePath,
             customButtonImagePath = custom.buttonImagePath,
             customFolderImagePath = custom.folderImagePath,
-            customMenuImagePath = custom.menuImagePath
+            customMenuImagePath = custom.menuImagePath,
+            backgroundDrawableRes = R.drawable.img_theme_flat
         )
 
         AppThemeId.AMBIENT_SYNC -> {
@@ -335,7 +346,8 @@ fun buildPrismThemeSpec(
                 ambientReactive = true,
                 cornerRadius = 22.dp,
                 depthElevation = (6f + ambientPulse * 8f).dp,
-                ambientPulse = ambientPulse
+                ambientPulse = ambientPulse,
+                backgroundDrawableRes = R.drawable.img_theme_ambient
             )
         }
 
@@ -344,26 +356,26 @@ fun buildPrismThemeSpec(
             primary = Color(0xFFFF6B9D),
             secondary = Color(0xFFFFB347),
             accent = Color(0xFF2CE3D6),
-            background = Color(0xFF1A0C1E),
-            bgGradientStart = Color(0xFF33142C),
-            bgGradientEnd = Color(0xFF0E2938),
-            surface = Color(0x45FF86B4),
-            card = Color(0x33FFA875),
-            headerBg = Color(0x52261028),
-            footerBg = Color(0x6619102A),
-            menuBg = Color(0xEB28142C),
-            textPrimary = Color(0xFFFFF7FB),
-            textSecondary = Color(0xFFFFD1E1),
+            background = Color(0xFF120616),
+            bgGradientStart = Color(0xFF2B0E26),
+            bgGradientEnd = Color(0xFF0A202E),
+            surface = Color(0x261B0A1E),
+            card = Color(0x20220D24),
+            headerBg = Color(0x2E1A0B20),
+            footerBg = Color(0x3D16091E),
+            menuBg = Color(0xF0200E26),
+            textPrimary = Color(0xFFFFF9FC),
+            textSecondary = Color(0xFFFFD8E6),
             folderColor = Color(0xFFFFB347),
             sliderActive = Color(0xFFFF6B9D),
             sliderThumb = Color(0xFF2CE3D6),
-            sliderTrack = Color(0x55FFFFFF),
-            borderColor = Color(0x99FF94BD),
+            sliderTrack = Color(0x40FFFFFF),
+            borderColor = Color(0xA6FF94BD),
             glowColor = Color(0xFFFF6B9D),
             glassEnabled = true,
             glowEnabled = true,
             cornerRadius = 24.dp,
-            depthElevation = 9.dp,
+            depthElevation = 12.dp,
             backgroundDrawableRes = R.drawable.img_theme_sunset_tropical
         )
 
@@ -372,9 +384,11 @@ fun buildPrismThemeSpec(
             flat = flat,
             custom = custom,
             ambientHue = ambientHue,
-            ambientPulse = ambientPulse
+            ambientPulse = ambientPulse,
+            themeBgOverrides = themeBgOverrides
         )
     }
+    return rawSpec.copy(customBgOverridePath = overridePath)
 }
 
 @Composable
@@ -384,41 +398,70 @@ fun PrismXTheme(
     customConfig: CustomThemeConfig,
     ambientHue: Float,
     ambientPulse: Float,
+    themeBgOverrides: Map<String, String> = emptyMap(),
     content: @Composable () -> Unit
 ) {
-    val raw = buildPrismThemeSpec(themeId, flatConfig, customConfig, ambientHue, ambientPulse)
+    val raw = buildPrismThemeSpec(themeId, flatConfig, customConfig, ambientHue, ambientPulse, themeBgOverrides)
     val animDuration = if (raw.ambientReactive) 140 else 280
 
     val primary by animateColorAsState(raw.primary, tween(animDuration), label = "p")
     val secondary by animateColorAsState(raw.secondary, tween(animDuration), label = "s")
+    val accent by animateColorAsState(raw.accent, tween(animDuration), label = "ac")
     val bg by animateColorAsState(raw.background, tween(animDuration), label = "bg")
+    val bgStart by animateColorAsState(raw.bgGradientStart, tween(animDuration), label = "bgs")
+    val bgEnd by animateColorAsState(raw.bgGradientEnd, tween(animDuration), label = "bge")
     val surface by animateColorAsState(raw.surface, tween(animDuration), label = "sf")
+    val card by animateColorAsState(raw.card, tween(animDuration), label = "cd")
+    val border by animateColorAsState(raw.borderColor, tween(animDuration), label = "bd")
     val textPrimary by animateColorAsState(raw.textPrimary, tween(animDuration), label = "tp")
     val textSecondary by animateColorAsState(raw.textSecondary, tween(animDuration), label = "ts")
 
     val animatedSpec = raw.copy(
         primary = primary,
         secondary = secondary,
+        accent = accent,
         background = bg,
+        bgGradientStart = bgStart,
+        bgGradientEnd = bgEnd,
         surface = surface,
+        card = card,
+        borderColor = border,
         textPrimary = textPrimary,
         textSecondary = textSecondary
     )
 
-    val colorScheme: ColorScheme = darkColorScheme(
-        primary = animatedSpec.primary,
-        secondary = animatedSpec.secondary,
-        tertiary = animatedSpec.accent,
-        background = animatedSpec.background,
-        surface = animatedSpec.surface,
-        surfaceVariant = animatedSpec.card,
-        onPrimary = Color(0xFF060A12),
-        onSecondary = Color(0xFF060A12),
-        onBackground = animatedSpec.textPrimary,
-        onSurface = animatedSpec.textPrimary,
-        onSurfaceVariant = animatedSpec.textSecondary,
-        outline = animatedSpec.borderColor
-    )
+    val colorScheme: ColorScheme = if (animatedSpec.isLightSurface) {
+        lightColorScheme(
+            primary = animatedSpec.primary,
+            secondary = animatedSpec.secondary,
+            tertiary = animatedSpec.accent,
+            background = animatedSpec.background,
+            surface = animatedSpec.surface,
+            surfaceVariant = animatedSpec.card,
+            onPrimary = Color.White,
+            onSecondary = Color(0xFF062426),
+            onTertiary = Color.White,
+            onBackground = animatedSpec.textPrimary,
+            onSurface = animatedSpec.textPrimary,
+            onSurfaceVariant = animatedSpec.textSecondary,
+            outline = animatedSpec.borderColor
+        )
+    } else {
+        darkColorScheme(
+            primary = animatedSpec.primary,
+            secondary = animatedSpec.secondary,
+            tertiary = animatedSpec.accent,
+            background = animatedSpec.background,
+            surface = animatedSpec.surface,
+            surfaceVariant = animatedSpec.card,
+            onPrimary = Color(0xFF060A12),
+            onSecondary = Color(0xFF060A12),
+            onBackground = animatedSpec.textPrimary,
+            onSurface = animatedSpec.textPrimary,
+            onSurfaceVariant = animatedSpec.textSecondary,
+            outline = animatedSpec.borderColor
+        )
+    }
 
     val shapes = Shapes(
         small = RoundedCornerShape((raw.cornerRadius * 0.6f).coerceAtLeast(6.dp)),

@@ -65,10 +65,28 @@ enum class CustomSlot(val label: String) {
     MENU("Popup Menu & Dialogs")
 }
 
+enum class LibraryViewMode(val label: String, val columns: Int, val isGrid: Boolean) {
+    LIST("List View", 1, false),
+    COMPACT_LIST("Compact List", 1, false),
+    GRID_2("Grid (2 Col)", 2, true),
+    GRID_3("Grid (3 Col)", 3, true)
+}
+
+data class LibraryDisplayOptions(
+    val showSize: Boolean = true,
+    val showFileCount: Boolean = true,
+    val showFileTypes: Boolean = true,
+    val showCreatedDate: Boolean = true,
+    val showNewBadge: Boolean = true,
+    val showLastOpened: Boolean = true,
+    val showPath: Boolean = true
+)
+
 data class PlayerSettings(
     val showHiddenFolders: Boolean = true,
     val backgroundPlayEnabled: Boolean = true,
     val autoPipEnabled: Boolean = true,
+    val autoRotateByVideo: Boolean = true,
     val ambientVisualizerEnabled: Boolean = true,
     val seekWatermarkEnabled: Boolean = true,
     val swipeGesturesEnabled: Boolean = true,
@@ -78,7 +96,10 @@ data class PlayerSettings(
     val hdrBoostEnabled: Boolean = true,
     val eqPreset: EqPreset = EqPreset.HDR_CINEMA,
     val bassBoostStrength: Int = 350,
-    val loudnessBoostMb: Int = 0
+    val loudnessBoostMb: Int = 0,
+    val folderViewMode: LibraryViewMode = LibraryViewMode.LIST,
+    val fileViewMode: LibraryViewMode = LibraryViewMode.LIST,
+    val displayOptions: LibraryDisplayOptions = LibraryDisplayOptions()
 )
 
 enum class EqPreset(val label: String, val bandsDb: List<Int>) {
@@ -114,18 +135,59 @@ data class MediaItemModel(
     val sizeBytes: Long = 0L,
     val durationMs: Long = 0L,
     val resolutionLabel: String = "",
-    val isStream: Boolean = false
-)
+    val isStream: Boolean = false,
+    val fileExtension: String = "",
+    val dateAddedMs: Long = 0L,
+    val dateModifiedMs: Long = 0L,
+    val lastOpenedMs: Long = 0L
+) {
+    val bestTimestampMs: Long
+        get() = when {
+            dateAddedMs > 0L && dateModifiedMs > 0L -> maxOf(dateAddedMs, dateModifiedMs)
+            dateAddedMs > 0L -> dateAddedMs
+            else -> dateModifiedMs
+        }
+
+    val isNewlyCreated: Boolean
+        get() {
+            val ts = bestTimestampMs
+            return ts > 0L && (System.currentTimeMillis() - ts) in 0L..(48L * 3600L * 1000L)
+        }
+}
 
 data class MediaFolder(
     val path: String,
     val name: String,
     val isHidden: Boolean,
     val treeUriString: String?,
-    val items: List<MediaItemModel>
+    val items: List<MediaItemModel>,
+    val lastOpenedMs: Long = 0L
 ) {
     val videoCount: Int get() = items.count { it.kind == MediaKind.VIDEO }
     val audioCount: Int get() = items.count { it.kind == MediaKind.AUDIO }
+    val fileCount: Int get() = items.size
+    val totalSizeBytes: Long get() = items.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    val fileTypesSummary: String
+        get() {
+            val exts = items.mapNotNull { it.fileExtension.takeIf { e -> e.isNotBlank() }?.uppercase() }
+                .distinct()
+            return if (exts.isNotEmpty()) {
+                val head = exts.take(4).joinToString(", ")
+                if (exts.size > 4) "$head +${exts.size - 4}" else head
+            } else {
+                buildList {
+                    if (videoCount > 0) add("Video")
+                    if (audioCount > 0) add("Audio")
+                }.joinToString(", ")
+            }
+        }
+    val latestCreatedMs: Long
+        get() = items.maxOfOrNull { it.bestTimestampMs } ?: 0L
+    val isNewlyCreated: Boolean
+        get() {
+            val ts = latestCreatedMs
+            return ts > 0L && (System.currentTimeMillis() - ts) in 0L..(48L * 3600L * 1000L)
+        }
 }
 
 data class TrackInfo(
@@ -155,6 +217,8 @@ data class PlaybackUiState(
     val sleepTimerMinutes: Int? = null,
     val sleepTimerRemainingSec: Long = 0L,
     val errorMessage: String? = null,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     val videoTracks: List<TrackInfo> = emptyList(),
     val audioTracks: List<TrackInfo> = emptyList(),
     val textTracks: List<TrackInfo> = emptyList()

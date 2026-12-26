@@ -19,10 +19,12 @@ import java.io.File
 class MediaScannerRepository(private val context: Context) {
 
     private val videoExtensions = setOf(
-        "mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "m4v", "3gp", "ts", "mts", "m3u8"
+        "mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "m4v", "3gp", "3gpp",
+        "ts", "mts", "m2ts", "m3u8", "mpeg", "mpg", "divx", "vob", "ogv"
     )
     private val audioExtensions = setOf(
-        "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "amr"
+        "mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "oga", "opus",
+        "wma", "amr", "mid", "weba"
     )
 
     /**
@@ -43,13 +45,23 @@ class MediaScannerRepository(private val context: Context) {
         val treeUrisByFolder = mutableMapOf<String, String?>()
         val seenKeys = hashSetOf<String>()
 
+        fun canonicalizeKey(raw: String): String {
+            var k = raw.trim().replace('\\', '/').lowercase()
+            if (k.startsWith("file://")) k = k.removePrefix("file://")
+            if (k.startsWith("/sdcard/")) k = "/storage/emulated/0/" + k.removePrefix("/sdcard/")
+            return k
+        }
+
         fun addItem(folderKey: String, name: String, isHidden: Boolean, treeUri: String?, item: MediaItemModel, dedupKey: String) {
             if (isHidden && !showHiddenFolders) return
-            if (!seenKeys.add(dedupKey)) return
-            grouped.getOrPut(folderKey) { mutableListOf() }.add(item)
-            folderNames[folderKey] = name
-            hiddenFlags[folderKey] = (hiddenFlags[folderKey] ?: false) || isHidden
-            if (treeUri != null) treeUrisByFolder[folderKey] = treeUri
+            val normalizedDedup = canonicalizeKey(dedupKey)
+            if (!seenKeys.add(normalizedDedup)) return
+            val normalizedFolderKey = canonicalizeKey(folderKey)
+            val displayFolderKey = grouped.keys.firstOrNull { canonicalizeKey(it) == normalizedFolderKey } ?: folderKey
+            grouped.getOrPut(displayFolderKey) { mutableListOf() }.add(item)
+            folderNames[displayFolderKey] = name
+            hiddenFlags[displayFolderKey] = (hiddenFlags[displayFolderKey] ?: false) || isHidden
+            if (treeUri != null) treeUrisByFolder[displayFolderKey] = treeUri
         }
 
         // 1. MediaStore VIDEO (phone Gallery, Camera, Downloads, WhatsApp, Movies, Telegram, etc.)
@@ -62,7 +74,14 @@ class MediaScannerRepository(private val context: Context) {
             addItem(folderPath, folderName, isHidden, null, item, dedupKey)
         }
 
-        // 3. Direct filesystem scan for dot-prefixed hidden folders & .nomedia folders that MediaStore skips
+        // 2b. MediaStore.Files pass catches media files indexed with MEDIA_TYPE_NONE inside .dot / .nomedia folders
+        if (showHiddenFolders) {
+            scanMediaStoreFilesForHidden { folderPath, folderName, isHidden, item, dedupKey ->
+                addItem(folderPath, folderName, isHidden, null, item, dedupKey)
+            }
+        }
+
+        // 3. Direct filesystem scan for dot-prefixed hidden folders, Android/media & .nomedia folders
         scanAccessibleFilesystemRoots(showHiddenFolders) { folderPath, folderName, isHidden, item, dedupKey ->
             addItem(folderPath, folderName, isHidden, null, item, dedupKey)
         }
@@ -105,6 +124,7 @@ class MediaScannerRepository(private val context: Context) {
                     val relPath = runCatching { parent.relativeTo(root).path }.getOrDefault(parent.name)
                     val isHidden = relPath.split('/').any { it.startsWith(".") } || file.name.startsWith(".")
                     if (isHidden && !showHiddenFolders) return@forEach
+                    val modMs = file.lastModified().coerceAtLeast(0L)
                     val item = MediaItemModel(
                         id = "file_${file.absolutePath.hashCode()}",
                         title = file.nameWithoutExtension.ifBlank { file.name },
@@ -114,7 +134,10 @@ class MediaScannerRepository(private val context: Context) {
                         isHidden = isHidden,
                         kind = kind,
                         sizeBytes = file.length(),
-                        durationMs = 0L
+                        durationMs = 0L,
+                        fileExtension = file.extension.uppercase(),
+                        dateAddedMs = modMs,
+                        dateModifiedMs = modMs
                     )
                     addItem(
                         folderKey = parent.absolutePath,
@@ -178,6 +201,8 @@ class MediaScannerRepository(private val context: Context) {
             add(MediaStore.Video.Media.SIZE)
             add(MediaStore.Video.Media.WIDTH)
             add(MediaStore.Video.Media.HEIGHT)
+            add(MediaStore.Video.Media.DATE_ADDED)
+            add(MediaStore.Video.Media.DATE_MODIFIED)
             @Suppress("DEPRECATION")
             add(MediaStore.Video.Media.DATA)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -200,6 +225,8 @@ class MediaScannerRepository(private val context: Context) {
                 val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
                 val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
                 val hCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                val addedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+                val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
                 @Suppress("DEPRECATION")
                 val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
                 val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -216,6 +243,8 @@ class MediaScannerRepository(private val context: Context) {
                     val dur = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
                     val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
                     val height = if (hCol >= 0) cursor.getInt(hCol) else 0
+                    val addedMs = if (addedCol >= 0) cursor.getLong(addedCol).coerceAtLeast(0L) * 1000L else 0L
+                    val modMs = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) * 1000L else 0L
                     val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
                     val relPath = if (relCol >= 0) cursor.getString(relCol) else null
                     val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
@@ -248,7 +277,10 @@ class MediaScannerRepository(private val context: Context) {
                         kind = MediaKind.VIDEO,
                         sizeBytes = size,
                         durationMs = dur,
-                        resolutionLabel = resLabel
+                        resolutionLabel = resLabel,
+                        fileExtension = displayName.substringAfterLast('.', "").uppercase(),
+                        dateAddedMs = addedMs,
+                        dateModifiedMs = modMs
                     )
                     val dedup = rawPath?.lowercase() ?: contentUri.toString()
                     onFound(parentPath, folderName, isHidden, item, dedup)
@@ -272,6 +304,8 @@ class MediaScannerRepository(private val context: Context) {
             add(MediaStore.Audio.Media.TITLE)
             add(MediaStore.Audio.Media.DURATION)
             add(MediaStore.Audio.Media.SIZE)
+            add(MediaStore.Audio.Media.DATE_ADDED)
+            add(MediaStore.Audio.Media.DATE_MODIFIED)
             @Suppress("DEPRECATION")
             add(MediaStore.Audio.Media.DATA)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -293,6 +327,8 @@ class MediaScannerRepository(private val context: Context) {
                 val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
                 val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
                 val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                val addedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                val modCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
                 @Suppress("DEPRECATION")
                 val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
                 val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -308,6 +344,8 @@ class MediaScannerRepository(private val context: Context) {
                     val title = if (titleCol >= 0) cursor.getString(titleCol)?.takeIf { it.isNotBlank() } else null
                     val dur = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
                     val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                    val addedMs = if (addedCol >= 0) cursor.getLong(addedCol).coerceAtLeast(0L) * 1000L else 0L
+                    val modMs = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) * 1000L else 0L
                     val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
                     val relPath = if (relCol >= 0) cursor.getString(relCol) else null
                     val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
@@ -331,12 +369,117 @@ class MediaScannerRepository(private val context: Context) {
                         isHidden = isHidden,
                         kind = MediaKind.AUDIO,
                         sizeBytes = size,
-                        durationMs = dur
+                        durationMs = dur,
+                        fileExtension = displayName.substringAfterLast('.', "").uppercase(),
+                        dateAddedMs = addedMs,
+                        dateModifiedMs = modMs
                     )
                     val dedup = rawPath?.lowercase() ?: contentUri.toString()
                     onFound(parentPath, folderName, isHidden, item, dedup)
                 }
             }
+        }
+    }
+
+    private fun scanMediaStoreFilesForHidden(
+        onFound: (folderPath: String, folderName: String, isHidden: Boolean, item: MediaItemModel, dedupKey: String) -> Unit
+    ) {
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Files.getContentUri("external")
+        }
+        val projection = buildList {
+            add(MediaStore.Files.FileColumns._ID)
+            add(MediaStore.Files.FileColumns.DISPLAY_NAME)
+            add(MediaStore.Files.FileColumns.SIZE)
+            add(MediaStore.Files.FileColumns.MIME_TYPE)
+            add(MediaStore.Files.FileColumns.DATE_ADDED)
+            add(MediaStore.Files.FileColumns.DATE_MODIFIED)
+            @Suppress("DEPRECATION")
+            add(MediaStore.Files.FileColumns.DATA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                add(MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME)
+            }
+        }.toTypedArray()
+
+        val hiddenSelection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "${MediaStore.Files.FileColumns.DATA} LIKE '%/.%' OR ${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE '.%' OR ${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE '%.%'"
+        } else {
+            "${MediaStore.Files.FileColumns.DATA} LIKE '%/.%' OR ${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE '.%'"
+        }
+
+        fun queryWith(selection: String?) = runCatching {
+            context.contentResolver.query(
+                collection,
+                projection,
+                selection,
+                null,
+                "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                val addedCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
+                val modCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                @Suppress("DEPRECATION")
+                val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                } else -1
+                val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME)
+                } else -1
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    val displayName = (if (nameCol >= 0) cursor.getString(nameCol) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: rawPath?.substringAfterLast('/')
+                        ?: continue
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    val kind = classifyMimeOrExt(mime, displayName) ?: continue
+                    val relPath = if (relCol >= 0) cursor.getString(relCol) else null
+                    val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
+                    val addedMs = if (addedCol >= 0) cursor.getLong(addedCol).coerceAtLeast(0L) * 1000L else 0L
+                    val modMs = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) * 1000L else 0L
+                    val parentPath = rawPath?.let { File(it).parent }
+                        ?: relPath?.trimEnd('/')
+                        ?: bucket
+                        ?: ".hidden"
+                    val isHidden = parentPath.split('/').any { it.startsWith(".") } ||
+                        displayName.startsWith(".") ||
+                        (relPath?.split('/')?.any { it.startsWith(".") } == true)
+                    if (!isHidden) continue
+                    val folderName = bucket?.takeIf { it.isNotBlank() }
+                        ?: parentPath.substringAfterLast('/').ifBlank { ".hidden" }
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                    val uri = ContentUris.withAppendedId(collection, id)
+                    val item = MediaItemModel(
+                        id = "msf_$id",
+                        title = displayName.substringBeforeLast('.').ifBlank { displayName },
+                        uriString = uri.toString(),
+                        folderName = folderName,
+                        folderPath = parentPath,
+                        isHidden = true,
+                        kind = kind,
+                        sizeBytes = size,
+                        durationMs = 0L,
+                        fileExtension = displayName.substringAfterLast('.', "").uppercase(),
+                        dateAddedMs = addedMs,
+                        dateModifiedMs = modMs
+                    )
+                    val dedup = rawPath?.lowercase() ?: uri.toString()
+                    onFound(parentPath, folderName, true, item, dedup)
+                }
+            }
+        }
+
+        if (queryWith(hiddenSelection).isFailure) {
+            queryWith(null)
         }
     }
 
@@ -352,39 +495,84 @@ class MediaScannerRepository(private val context: Context) {
             File(extRoot, "Download"),
             File(extRoot, "Podcasts"),
             File(extRoot, "Audiobooks"),
-            File(extRoot, "Recordings")
+            File(extRoot, "Recordings"),
+            File(extRoot, "Pictures"),
+            File(extRoot, "WhatsApp/Media"),
+            File(extRoot, "WhatsApp/Media/.Statuses"),
+            File(extRoot, "Android/media")
         )
-        // Also discover top-level .dot hidden folders on shared storage!
+        // Directly probe common dot-prefixed hidden folders that MediaStore ignores
+        if (showHiddenFolders) {
+            listOf(
+                ".hidden", ".secret", ".private", ".vault", ".Statuses", ".nomedia",
+                "DCIM/.hidden", "DCIM/.secret", "DCIM/.thumbnails",
+                "Movies/.hidden", "Movies/.secret",
+                "Music/.hidden", "Music/.secret",
+                "Download/.hidden", "Download/.secret",
+                "Android/media/com.whatsapp/WhatsApp/Media/.Statuses",
+                "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses",
+                "Android/media/org.telegram.messenger/Telegram"
+            ).forEach { rel ->
+                rootsToWalk.add(File(extRoot, rel))
+            }
+        }
+        // Also probe SD card / secondary storage roots cleanly
+        val storageRoots = linkedSetOf(extRoot)
         runCatching {
-            extRoot.listFiles()?.forEach { child ->
-                if (child.isDirectory && (child.name.startsWith(".") || showHiddenFolders)) {
-                    rootsToWalk.add(child)
+            context.getExternalFilesDirs(null).forEach { appDir ->
+                val path = appDir?.absolutePath ?: return@forEach
+                val androidIdx = path.indexOf("/Android/")
+                if (androidIdx > 0) {
+                    storageRoots.add(File(path.substring(0, androidIdx)))
+                }
+            }
+        }
+
+        storageRoots.forEach { volumeRoot ->
+            runCatching {
+                volumeRoot.listFiles()?.forEach { child ->
+                    if (child.isDirectory && (child.name.startsWith(".") || !child.name.equals("Android", ignoreCase = true))) {
+                        if (!child.name.startsWith(".") || showHiddenFolders) {
+                            rootsToWalk.add(child)
+                        }
+                    }
                 }
             }
         }
 
         rootsToWalk.forEach { dir ->
             if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return@forEach
-            val pathName = dir.name
-            if (pathName.equals("Android", ignoreCase = true)) return@forEach
-            val rootHidden = pathName.startsWith(".")
+            val relRoot = runCatching { dir.relativeTo(extRoot).path }.getOrDefault(dir.name)
+            val isAndroidLocked = relRoot.equals("Android/data", ignoreCase = true) ||
+                relRoot.equals("Android/obb", ignoreCase = true) ||
+                relRoot.startsWith("Android/data/", ignoreCase = true) ||
+                relRoot.startsWith("Android/obb/", ignoreCase = true)
+            if (isAndroidLocked) return@forEach
+            val rootHidden = relRoot.split('/').any { it.startsWith(".") } || dir.name.startsWith(".")
             if (rootHidden && !showHiddenFolders) return@forEach
             runCatching {
                 dir.walkTopDown()
                     .onEnter { sub ->
                         val name = sub.name
-                        if (name.equals("Android", ignoreCase = true)) return@onEnter false
+                        val subRel = runCatching { sub.relativeTo(extRoot).path }.getOrDefault(name)
+                        if (subRel.equals("Android/data", ignoreCase = true) ||
+                            subRel.equals("Android/obb", ignoreCase = true)
+                        ) return@onEnter false
                         if (name.startsWith(".") && !showHiddenFolders) return@onEnter false
                         true
                     }
-                    .maxDepth(4)
+                    .maxDepth(8)
                     .filter { it.isFile }
                     .forEach { file ->
                         val kind = classifyExtension(file.name) ?: return@forEach
                         val parent = file.parentFile ?: return@forEach
-                        val rel = runCatching { parent.relativeTo(extRoot).path }.getOrDefault(parent.name)
-                        val isHidden = rootHidden || rel.split('/').any { it.startsWith(".") } || file.name.startsWith(".")
+                        val rel = runCatching { parent.relativeTo(extRoot).path }.getOrDefault(parent.absolutePath)
+                        val isHidden = rootHidden ||
+                            rel.split('/').any { it.startsWith(".") } ||
+                            file.name.startsWith(".") ||
+                            File(parent, ".nomedia").exists()
                         if (isHidden && !showHiddenFolders) return@forEach
+                        val modMs = file.lastModified().coerceAtLeast(0L)
                         val item = MediaItemModel(
                             id = "fs_${file.absolutePath.hashCode()}",
                             title = file.nameWithoutExtension.ifBlank { file.name },
@@ -394,9 +582,12 @@ class MediaScannerRepository(private val context: Context) {
                             isHidden = isHidden,
                             kind = kind,
                             sizeBytes = file.length(),
-                            durationMs = 0L
+                            durationMs = 0L,
+                            fileExtension = file.extension.uppercase(),
+                            dateAddedMs = modMs,
+                            dateModifiedMs = modMs
                         )
-                        onFound(parent.absolutePath, parent.name, isHidden, item, file.absolutePath.lowercase())
+                        onFound(parent.absolutePath, parent.name, isHidden, item, file.absolutePath)
                     }
             }
         }
@@ -412,7 +603,7 @@ class MediaScannerRepository(private val context: Context) {
         hiddenFlags: MutableMap<String, Boolean>,
         depth: Int
     ) {
-        if (depth > 4) return
+        if (depth > 8) return
         val children = runCatching { doc.listFiles() }.getOrNull() ?: return
         for (child in children) {
             val name = child.name ?: continue
@@ -434,6 +625,7 @@ class MediaScannerRepository(private val context: Context) {
                 val kind = classifyMimeOrExt(child.type, name) ?: continue
                 if (childHidden && !showHiddenFolders) continue
                 val uri = child.uri
+                val modMs = child.lastModified().coerceAtLeast(0L)
                 val item = MediaItemModel(
                     id = "saf_${uri.toString().hashCode()}",
                     title = name.substringBeforeLast('.').ifBlank { name },
@@ -443,10 +635,13 @@ class MediaScannerRepository(private val context: Context) {
                     isHidden = childHidden,
                     kind = kind,
                     sizeBytes = child.length(),
-                    durationMs = 0L
+                    durationMs = 0L,
+                    fileExtension = name.substringAfterLast('.', "").uppercase(),
+                    dateAddedMs = modMs,
+                    dateModifiedMs = modMs
                 )
                 outItems.getOrPut(currentPath) { mutableListOf() }.add(item)
-                hiddenFlags[currentPath] = insideHidden
+                hiddenFlags[currentPath] = (hiddenFlags[currentPath] ?: false) || childHidden
             }
         }
     }

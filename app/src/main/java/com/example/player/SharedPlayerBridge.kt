@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.model.AspectRatioMode
 import com.example.model.MediaItemModel
@@ -91,10 +92,25 @@ object SharedPlayerBridge {
                     it.copy(
                         currentItem = matched ?: it.currentItem,
                         durationMs = player.duration.coerceAtLeast(0L),
+                        videoWidth = 0,
+                        videoHeight = 0,
                         abLoopA = null,
                         abLoopB = null,
                         errorMessage = null
                     )
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val swap = videoSize.unappliedRotationDegrees == 90 ||
+                        videoSize.unappliedRotationDegrees == 270
+                    val effW = if (swap) videoSize.height else videoSize.width
+                    val effH = if (swap) videoSize.width else videoSize.height
+                    _state.update { cur ->
+                        if (cur.videoWidth == effW && cur.videoHeight == effH) cur
+                        else cur.copy(videoWidth = effW, videoHeight = effH)
+                    }
                 }
             }
 
@@ -150,6 +166,8 @@ object SharedPlayerBridge {
             it.copy(
                 playlist = items,
                 currentItem = items[safeIdx],
+                videoWidth = 0,
+                videoHeight = 0,
                 errorMessage = null,
                 playbackSpeed = settings.defaultSpeed
             )
@@ -361,6 +379,8 @@ object SharedPlayerBridge {
         val video = mutableListOf<TrackInfo>()
         val audio = mutableListOf<TrackInfo>()
         val text = mutableListOf<TrackInfo>()
+        var fallbackW = 0
+        var fallbackH = 0
         tracks.groups.forEachIndexed { gIdx, group ->
             for (tIdx in 0 until group.length) {
                 val format = group.getTrackFormat(tIdx)
@@ -379,12 +399,28 @@ object SharedPlayerBridge {
                     isText = group.type == C.TRACK_TYPE_TEXT
                 )
                 when (group.type) {
-                    C.TRACK_TYPE_VIDEO -> video.add(info)
+                    C.TRACK_TYPE_VIDEO -> {
+                        video.add(info)
+                        if (group.isTrackSelected(tIdx) && format.width > 0 && format.height > 0) {
+                            val swap = format.rotationDegrees == 90 || format.rotationDegrees == 270
+                            fallbackW = if (swap) format.height else format.width
+                            fallbackH = if (swap) format.width else format.height
+                        }
+                    }
                     C.TRACK_TYPE_AUDIO -> audio.add(info)
                     C.TRACK_TYPE_TEXT -> text.add(info)
                 }
             }
         }
-        _state.update { it.copy(videoTracks = video, audioTracks = audio, textTracks = text) }
+        _state.update { cur ->
+            val useFallback = cur.videoWidth == 0 && cur.videoHeight == 0 && fallbackW > 0 && fallbackH > 0
+            cur.copy(
+                videoTracks = video,
+                audioTracks = audio,
+                textTracks = text,
+                videoWidth = if (useFallback) fallbackW else cur.videoWidth,
+                videoHeight = if (useFallback) fallbackH else cur.videoHeight
+            )
+        }
     }
 }

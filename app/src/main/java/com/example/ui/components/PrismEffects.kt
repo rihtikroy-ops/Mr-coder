@@ -15,7 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -52,7 +54,14 @@ class LiquidTouchHolder(
 val LocalLiquidTouch = staticCompositionLocalOf { LiquidTouchHolder() }
 
 /**
- * Zero-blur, hardware-friendly 60/120fps optical backdrop for all 10 PrismX themes.
+ * Single shared animation phase (0..2*PI) read strictly inside draw blocks
+ * so ALL buttons, tabs, nav panels, folders, and file cards animate at 60/120fps
+ * with ZERO per-card infinite transitions!
+ */
+val LocalPrismAnimPhase = staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(0f) }
+
+/**
+ * Zero-blur, hardware-friendly 60/120fps optical backdrop for all 10 Mr Player 2.0 themes.
  * Uses pure multi-stop radial gradients & pre-allocated Paths (no full-screen Gaussian blur)
  * so taps, scrolls, and page transitions feel instant while glass refraction stays lush & vivid.
  */
@@ -63,40 +72,84 @@ fun PrismBackdrop(
 ) {
     val theme = LocalPrismTheme.current
     val touchHolder = remember { LiquidTouchHolder() }
-    val reusableWavePath = remember { Path() }
 
-    val needsBackdropAnim = theme.liquidEnabled ||
+    val touchRippleAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (touchHolder.isPressed.value) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(
+            durationMillis = if (touchHolder.isPressed.value) 90 else 360
+        ),
+        label = "liquid_ripple_alpha"
+    )
+    val touchRippleExpand by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (touchHolder.isPressed.value) 1f else 1.85f,
+        animationSpec = androidx.compose.animation.core.tween(
+            durationMillis = if (touchHolder.isPressed.value) 140 else 420
+        ),
+        label = "liquid_ripple_expand"
+    )
+    val lastTouchPos = remember { mutableStateOf(Offset.Unspecified) }
+
+    val needsBackdropAnim =
+        theme.liquidEnabled ||
         theme.id == AppThemeId.ANIMATED_UI ||
         theme.lavaEnabled ||
-        theme.id == AppThemeId.FROSTY_GLASS
+        theme.id == AppThemeId.FROSTY_GLASS ||
+        theme.id == AppThemeId.NEON_GLOW ||
+        theme.id == AppThemeId.AMBIENT_SYNC
 
-    val animPhase: Float = if (needsBackdropAnim) {
+    val animPhaseState: State<Float> = if (needsBackdropAnim) {
         val infinite = rememberInfiniteTransition(label = "bg_fx")
-        val p by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = 0f,
             targetValue = (2f * PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(
+                tween(
+                    durationMillis = when (theme.id) {
+                        AppThemeId.ANIMATED_UI -> 3400
+                        AppThemeId.NEON_GLOW -> 4800
+                        else -> 7200
+                    },
+                    easing = LinearEasing
+                ),
+                RepeatMode.Restart
+            ),
             label = "phase"
         )
-        p
-    } else 0f
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
 
-    val trackerModifier = if (theme.liquidEnabled) {
+    val trackerModifier = if (
+        theme.liquidEnabled ||
+        theme.lavaEnabled ||
+        theme.id == AppThemeId.ANIMATED_UI ||
+        theme.id == AppThemeId.NEON_GLOW ||
+        theme.id == AppThemeId.FROSTY_GLASS
+    ) {
         Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull()
                     if (change != null) {
-                        touchHolder.position.value = change.position
-                        touchHolder.isPressed.value = change.pressed
+                        if (change.pressed) {
+                            touchHolder.position.value = change.position
+                            lastTouchPos.value = change.position
+                            touchHolder.isPressed.value = true
+                        } else {
+                            touchHolder.isPressed.value = false
+                            touchHolder.position.value = Offset.Unspecified
+                        }
                     }
                 }
             }
         }
     } else Modifier
 
-    CompositionLocalProvider(LocalLiquidTouch provides touchHolder) {
+    CompositionLocalProvider(
+        LocalLiquidTouch provides touchHolder,
+        LocalPrismAnimPhase provides animPhaseState
+    ) {
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -107,14 +160,24 @@ fun PrismBackdrop(
                 painterResource(theme.backgroundDrawableRes)
             } else null
 
-            if (theme.id == AppThemeId.CUSTOM_STUDIO && !theme.customBgImagePath.isNullOrBlank()) {
+            val effectiveCustomBg = theme.customBgOverridePath
+                ?: if (theme.id == AppThemeId.CUSTOM_STUDIO) theme.customBgImagePath else null
+
+            if (!effectiveCustomBg.isNullOrBlank()) {
                 AsyncImage(
-                    model = File(theme.customBgImagePath),
+                    model = File(effectiveCustomBg),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(Modifier.fillMaxSize().background(theme.background.copy(alpha = 0.42f)))
+                val customVeil = when (theme.id) {
+                    AppThemeId.LIQUID_GLASS -> Color(0x0AFFFFFF)
+                    AppThemeId.NEON_GLOW -> Color(0xAE010207)
+                    AppThemeId.LAVA_HOT -> Color(0x5E140301)
+                    AppThemeId.FROSTY_GLASS -> Color(0x36041628)
+                    else -> Color(0x46000000)
+                }
+                Box(Modifier.fillMaxSize().background(customVeil))
             } else if (theme.backgroundDrawableRes != null) {
                 AsyncImage(
                     model = theme.backgroundDrawableRes,
@@ -125,10 +188,15 @@ fun PrismBackdrop(
                     modifier = Modifier.fillMaxSize()
                 )
                 val veilColor = when (theme.id) {
-                    AppThemeId.FROSTY_GLASS -> Color(0x52061E36)
-                    AppThemeId.LAVA_HOT -> Color(0x581A0402)
-                    AppThemeId.SUNSET_TROPICAL -> Color(0x4E1F0B22)
-                    else -> Color(0x66000000)
+                    AppThemeId.LIQUID_GLASS -> Color.Transparent
+                    AppThemeId.FLAT_COLOR -> Color(0x4A060B16)
+                    AppThemeId.NEON_GLOW -> Color(0xAD010207)
+                    AppThemeId.ANIMATED_UI -> Color(0x3807031A)
+                    AppThemeId.AMBIENT_SYNC -> Color(0x5405050D)
+                    AppThemeId.FROSTY_GLASS -> Color(0x38041628)
+                    AppThemeId.LAVA_HOT -> Color(0x62130301)
+                    AppThemeId.SUNSET_TROPICAL -> Color(0x4E1A081E)
+                    else -> Color(0x58000000)
                 }
                 Box(Modifier.fillMaxSize().background(veilColor))
             }
@@ -137,220 +205,330 @@ fun PrismBackdrop(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
+                val animPhase = animPhaseState.value
 
                 when {
                     theme.liquidEnabled -> {
-                        val orb1 = Offset(w * (0.18f + 0.14f * cos(animPhase)), h * (0.18f + 0.10f * sin(animPhase)))
-                        val orb2 = Offset(w * (0.84f + 0.12f * sin(animPhase)), h * (0.44f + 0.14f * cos(animPhase)))
-                        val orb3 = Offset(w * (0.34f + 0.20f * sin(animPhase)), h * (0.78f + 0.10f * cos(animPhase)))
-                        val orb4 = Offset(w * (0.74f + 0.14f * cos(animPhase)), h * (0.88f + 0.06f * sin(animPhase)))
-
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                listOf(Color(0xD800F0FF), Color(0x550077FF), Color.Transparent),
-                                center = orb1,
-                                radius = w * 0.64f
-                            ),
-                            radius = w * 0.64f,
-                            center = orb1
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                listOf(Color(0xCC9E5CFF), Color(0x4A4169FF), Color.Transparent),
-                                center = orb2,
-                                radius = w * 0.60f
-                            ),
-                            radius = w * 0.60f,
-                            center = orb2
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                listOf(Color(0xCC00FFD5), Color(0x440088AA), Color.Transparent),
-                                center = orb3,
-                                radius = w * 0.56f
-                            ),
-                            radius = w * 0.56f,
-                            center = orb3
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                listOf(Color(0xAAFF5EC4), Color(0x385E60CE), Color.Transparent),
-                                center = orb4,
-                                radius = w * 0.48f
-                            ),
-                            radius = w * 0.48f,
-                            center = orb4
-                        )
-
-                        // Undulating liquid wave ribbons (reusing single Path object!)
-                        for (band in 0..1) {
-                            val baseY = h * (0.34f + band * 0.30f)
-                            val amp = 38f + band * 16f
-                            reusableWavePath.reset()
-                            reusableWavePath.moveTo(-30f, baseY)
-                            val steps = 8
-                            for (i in 1..steps) {
-                                val px = (w + 60f) * (i.toFloat() / steps) - 30f
-                                val py = baseY + sin(animPhase + i * 0.9f + band * 1.4f) * amp
-                                reusableWavePath.lineTo(px, py)
-                            }
-                            drawPath(
-                                path = reusableWavePath,
-                                brush = Brush.horizontalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        Color(0x556CF7FF),
-                                        Color(0x66FFFFFF),
-                                        Color(0x559E7BFF),
-                                        Color.Transparent
-                                    )
+                        // Living liquid specular light drift kissing outer crystal bezel (zero matte fog!)
+                        val sway = (sin(animPhase) * 0.5f + 0.5f)
+                        val inset = 7f
+                        val cornerR = androidx.compose.ui.geometry.CornerRadius(54f, 54f)
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.85f),
+                                    Color.White.copy(alpha = 0.14f + sway * 0.16f),
+                                    Color(0x669B78FF),
+                                    Color(0x803BF2E8)
                                 ),
-                                style = Stroke(width = 22f - band * 5f, cap = StrokeCap.Round)
-                            )
-                        }
+                                start = Offset(w * (0.05f + sway * 0.15f), 0f),
+                                end = Offset(w * (0.95f - sway * 0.10f), h)
+                            ),
+                            topLeft = Offset(inset, inset),
+                            size = androidx.compose.ui.geometry.Size(w - inset * 2f, h - inset * 2f),
+                            cornerRadius = cornerR,
+                            style = Stroke(width = 2.4f)
+                        )
 
-                        // Floating crystal glass micro-bubbles
-                        val drift = animPhase / (2f * PI).toFloat()
-                        for (i in 0 until 8) {
-                            val seed = (i + 1) * 0.731f
-                            val bx = ((seed * 2.13f + sin(animPhase + i) * 0.04f) % 1f) * w
-                            val by = h * (1f - ((drift + seed) % 1f))
-                            val r = 7f + (i % 4) * 4f
-                            val center = Offset(bx, by)
-                            drawCircle(
-                                color = Color(0x36B8F8FF),
-                                radius = r,
-                                center = center
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.55f),
-                                radius = r,
-                                center = center,
-                                style = Stroke(width = 1.2f)
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.85f),
-                                radius = r * 0.25f,
-                                center = Offset(bx - r * 0.30f, by - r * 0.30f)
-                            )
-                        }
+                        // Delicate flowing water-glint arc drifting subtly across top glass edge
+                        val glintX = w * (0.18f + sway * 0.64f)
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                listOf(Color.Transparent, Color.White.copy(alpha = 0.90f), Color.Transparent),
+                                startX = glintX - 180f,
+                                endX = glintX + 180f
+                            ),
+                            start = Offset((glintX - 180f).coerceAtLeast(36f), inset + 1f),
+                            end = Offset((glintX + 180f).coerceAtMost(w - 36f), inset + 1f),
+                            strokeWidth = 3.2f,
+                            cap = StrokeCap.Round
+                        )
 
-                        // Live draw-phase-only touch ripple lens
-                        val p = touchHolder.position.value
-                        if (p != Offset.Unspecified) {
-                            val pressed = touchHolder.isPressed.value
-                            val lensR = if (pressed) 165f else 110f
+                        // Living concentric liquid droplet lens + fading water ripple on touch/drag!
+                        val p = lastTouchPos.value
+                        if (touchRippleAlpha > 0.01f && p != Offset.Unspecified) {
+                            val rCore = 76f * touchRippleExpand
+                            val rOuter = 132f * touchRippleExpand
+                            // Outer expanding refractive water wave
+                            drawCircle(
+                                color = Color(0xFF42F4EC).copy(alpha = 0.42f * touchRippleAlpha),
+                                radius = rOuter,
+                                center = p,
+                                style = Stroke(width = 2.4f)
+                            )
+                            drawCircle(
+                                color = Color(0xFF9F7EFF).copy(alpha = 0.34f * touchRippleAlpha),
+                                radius = rOuter * 0.78f,
+                                center = p,
+                                style = Stroke(width = 2.0f)
+                            )
+                            // Clear magnifying liquid droplet body
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     listOf(
-                                        Color.White.copy(alpha = if (pressed) 0.30f else 0.14f),
-                                        Color(0x386CF7FF),
+                                        Color.White.copy(alpha = 0.30f * touchRippleAlpha),
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = 0.22f * touchRippleAlpha),
                                         Color.Transparent
                                     ),
                                     center = p,
-                                    radius = lensR
+                                    radius = rCore
                                 ),
-                                radius = lensR,
+                                radius = rCore,
                                 center = p
                             )
-                            if (pressed) {
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.55f),
-                                    radius = lensR * 0.6f,
-                                    center = p,
-                                    style = Stroke(width = 2.2f)
-                                )
-                            }
+                            // Bright crisp white wet highlight dot on upper-left of droplet
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.85f * touchRippleAlpha),
+                                radius = rCore * 0.16f,
+                                center = Offset(p.x - rCore * 0.32f, p.y - rCore * 0.32f)
+                            )
+                            // Razor-sharp Fresnel edge of the water drop
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.78f * touchRippleAlpha),
+                                radius = rCore,
+                                center = p,
+                                style = Stroke(width = 1.8f)
+                            )
                         }
                     }
 
                     theme.id == AppThemeId.NEON_GLOW -> {
-                        val step = 76f
-                        val gridColor = theme.primary.copy(alpha = 0.13f)
+                        val pulse = (sin(animPhase * 2f) * 0.5f + 0.5f)
+                        val step = 72f
+                        val gridCyan = Color(0xFF00FFF5).copy(alpha = 0.08f + pulse * 0.05f)
                         var x = 0f
                         while (x < w) {
-                            drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+                            drawLine(gridCyan, Offset(x, 0f), Offset(x, h), strokeWidth = 1.1f)
                             x += step
                         }
                         var y = 0f
                         while (y < h) {
-                            drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                            drawLine(gridCyan, Offset(0f, y), Offset(w, y), strokeWidth = 1.1f)
                             y += step
                         }
+                        // High-intensity HDR neon ambient light pools over pitch-dark obsidian
                         drawCircle(
                             brush = Brush.radialGradient(
-                                listOf(Color(0x7000FFF0), Color.Transparent),
-                                center = Offset(w * 0.1f, h * 0.14f),
-                                radius = w * 0.72f
+                                listOf(Color(0x9900FFF5), Color(0x2800A8FF), Color.Transparent),
+                                center = Offset(w * 0.08f, h * 0.12f),
+                                radius = w * 0.80f
                             ),
-                            radius = w * 0.72f,
-                            center = Offset(w * 0.1f, h * 0.14f)
+                            radius = w * 0.80f,
+                            center = Offset(w * 0.08f, h * 0.12f)
                         )
                         drawCircle(
                             brush = Brush.radialGradient(
-                                listOf(Color(0x68FF00E6), Color.Transparent),
-                                center = Offset(w * 0.9f, h * 0.80f),
-                                radius = w * 0.72f
+                                listOf(Color(0x92FF00EE), Color(0x229900FF), Color.Transparent),
+                                center = Offset(w * 0.92f, h * 0.82f),
+                                radius = w * 0.82f
                             ),
-                            radius = w * 0.72f,
-                            center = Offset(w * 0.9f, h * 0.80f)
+                            radius = w * 0.82f,
+                            center = Offset(w * 0.92f, h * 0.82f)
                         )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0x4540FF1A), Color.Transparent),
+                                center = Offset(w * 0.85f, h * 0.22f),
+                                radius = w * 0.45f
+                            ),
+                            radius = w * 0.45f,
+                            center = Offset(w * 0.85f, h * 0.22f)
+                        )
+                        // Electric neon spark burst on touch
+                        val p = lastTouchPos.value
+                        if (touchRippleAlpha > 0.01f && p != Offset.Unspecified) {
+                            val rSpark = 92f * touchRippleExpand
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0x8800FFF5).copy(alpha = 0.55f * touchRippleAlpha), Color(0x55FF00EE).copy(alpha = 0.3f * touchRippleAlpha), Color.Transparent),
+                                    center = p,
+                                    radius = rSpark
+                                ),
+                                radius = rSpark,
+                                center = p
+                            )
+                            drawCircle(
+                                color = Color(0xFF00FFF5).copy(alpha = 0.85f * touchRippleAlpha),
+                                radius = rSpark * 0.82f,
+                                center = p,
+                                style = Stroke(width = 2.8f)
+                            )
+                            drawCircle(
+                                color = Color(0xFFFF00EE).copy(alpha = 0.72f * touchRippleAlpha),
+                                radius = rSpark * 0.52f,
+                                center = p,
+                                style = Stroke(width = 2.2f)
+                            )
+                        }
                     }
 
                     theme.id == AppThemeId.FROSTY_GLASS -> {
-                        val sweepX = w * (0.20f + 0.60f * ((sin(animPhase) + 1f) * 0.5f))
+                        val sweepX = w * (0.14f + 0.72f * ((sin(animPhase) + 1f) * 0.5f))
                         drawRect(
                             brush = Brush.linearGradient(
-                                listOf(Color.Transparent, Color(0x36E6FAFF), Color.Transparent),
-                                start = Offset(sweepX - 220f, 0f),
-                                end = Offset(sweepX + 200f, h)
+                                listOf(Color.Transparent, Color(0x28BDF4FF), Color.Transparent),
+                                start = Offset(sweepX - 180f, 0f),
+                                end = Offset(sweepX + 140f, h)
                             )
                         )
-                        for (i in 0 until 12) {
+                        // Crisp drifting glacial ice crystal diamonds (no hazy white fog)
+                        for (i in 0 until 18) {
                             val seed = i * 0.618f
-                            val x = ((seed * 2.7f) % 1f) * w
+                            val x = ((seed * 2.7f + sin(animPhase + i) * 0.02f) % 1f) * w
                             val y = (((animPhase / (2f * PI).toFloat()) + seed) % 1f) * h
-                            drawCircle(Color.White.copy(alpha = 0.55f), radius = 2.2f + (i % 3), center = Offset(x, y))
+                            val r = 1.6f + (i % 3) * 1.1f
+                            val a = 0.38f + (sin(animPhase * 2f + i) * 0.5f + 0.5f) * 0.48f
+                            drawCircle(Color(0xFFDFF9FF).copy(alpha = a), radius = r, center = Offset(x, y))
+                        }
+                        val p = lastTouchPos.value
+                        if (touchRippleAlpha > 0.01f && p != Offset.Unspecified) {
+                            val rIce = 74f * touchRippleExpand
+                            for (i in 0 until 6) {
+                                val a = (i * (2f * PI / 6f)).toFloat()
+                                drawLine(
+                                    color = Color(0xFFD9F7FF).copy(alpha = 0.78f * touchRippleAlpha),
+                                    start = p,
+                                    end = Offset(p.x + cos(a) * rIce, p.y + sin(a) * rIce),
+                                    strokeWidth = 2.0f,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            drawCircle(
+                                color = Color(0xFF96F2FF).copy(alpha = 0.62f * touchRippleAlpha),
+                                radius = rIce * 0.66f,
+                                center = p,
+                                style = Stroke(width = 1.8f)
+                            )
                         }
                     }
 
                     theme.id == AppThemeId.ANIMATED_UI -> {
-                        val ox1 = w * (0.28f + 0.24f * cos(animPhase))
-                        val oy1 = h * (0.22f + 0.16f * sin(animPhase))
-                        val ox2 = w * (0.76f + 0.20f * sin(animPhase))
-                        val oy2 = h * (0.68f + 0.18f * cos(animPhase))
+                        val ox1 = w * (0.24f + 0.28f * cos(animPhase))
+                        val oy1 = h * (0.20f + 0.18f * sin(animPhase))
+                        val ox2 = w * (0.76f + 0.22f * sin(animPhase))
+                        val oy2 = h * (0.68f + 0.20f * cos(animPhase))
+                        val ox3 = w * (0.50f + 0.30f * sin(animPhase * 1.5f))
+                        val oy3 = h * (0.45f + 0.24f * cos(animPhase * 1.2f))
                         drawCircle(
-                            brush = Brush.radialGradient(listOf(Color(0x999B5CFF), Color.Transparent), center = Offset(ox1, oy1), radius = w * 0.62f),
-                            radius = w * 0.62f,
+                            brush = Brush.radialGradient(listOf(Color(0xB39B5CFF), Color.Transparent), center = Offset(ox1, oy1), radius = w * 0.66f),
+                            radius = w * 0.66f,
                             center = Offset(ox1, oy1)
                         )
                         drawCircle(
-                            brush = Brush.radialGradient(listOf(Color(0x88FF3D9A), Color.Transparent), center = Offset(ox2, oy2), radius = w * 0.58f),
-                            radius = w * 0.58f,
+                            brush = Brush.radialGradient(listOf(Color(0xA6FF389C), Color.Transparent), center = Offset(ox2, oy2), radius = w * 0.62f),
+                            radius = w * 0.62f,
                             center = Offset(ox2, oy2)
                         )
+                        drawCircle(
+                            brush = Brush.radialGradient(listOf(Color(0x8800F6FF), Color.Transparent), center = Offset(ox3, oy3), radius = w * 0.54f),
+                            radius = w * 0.54f,
+                            center = Offset(ox3, oy3)
+                        )
+                        // Floating glowing aurora bokeh orbs drifting continuously
+                        for (i in 0 until 16) {
+                            val seed = i * 0.618f
+                            val bx = ((seed * 3.17f + cos(animPhase + i * 0.7f) * 0.06f) % 1f) * w
+                            val by = ((1f - ((animPhase / (2f * PI).toFloat()) + seed) % 1f)) * h
+                            val col = when (i % 3) {
+                                0 -> Color(0xFF00F6FF)
+                                1 -> Color(0xFFFF389C)
+                                else -> Color(0xFFC266FF)
+                            }
+                            drawCircle(
+                                color = col.copy(alpha = 0.55f),
+                                radius = 3.0f + (i % 4) * 1.8f,
+                                center = Offset(bx, by)
+                            )
+                        }
+                        val p = lastTouchPos.value
+                        if (touchRippleAlpha > 0.01f && p != Offset.Unspecified) {
+                            val rr = 82f * touchRippleExpand
+                            drawCircle(
+                                brush = Brush.sweepGradient(
+                                    listOf(Color(0xFFC266FF), Color(0xFF00F6FF), Color(0xFFFF389C), Color(0xFFC266FF)),
+                                    center = p
+                                ),
+                                radius = rr,
+                                center = p,
+                                alpha = 0.88f * touchRippleAlpha,
+                                style = Stroke(width = 5.0f)
+                            )
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.55f * touchRippleAlpha),
+                                radius = rr * 0.58f,
+                                center = p,
+                                style = Stroke(width = 2.0f)
+                            )
+                        }
                     }
 
                     theme.lavaEnabled -> {
+                        val pulse = (sin(animPhase * 2.2f) * 0.5f + 0.5f)
                         drawRect(
                             brush = Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0x45FF4500), Color(0x78FF1A00)),
-                                startY = h * 0.42f,
+                                listOf(
+                                    Color.Transparent,
+                                    Color(0xFFFF4500).copy(alpha = 0.24f + pulse * 0.14f),
+                                    Color(0xFFFF1A00).copy(alpha = 0.48f + pulse * 0.16f)
+                                ),
+                                startY = h * 0.36f,
                                 endY = h
                             )
                         )
                         val drift = animPhase / (2f * PI).toFloat()
-                        for (i in 0 until 14) {
+                        for (i in 0 until 22) {
                             val seed = i * 0.618f
-                            val x = ((seed * 3.1f + sin(animPhase + i) * 0.04f) % 1f) * w
-                            val yProg = (drift * 2f + seed) % 1f
+                            val x = ((seed * 3.1f + sin(animPhase * 1.3f + i) * 0.045f) % 1f) * w
+                            val yProg = (drift * (1.8f + (i % 3) * 0.4f) + seed) % 1f
                             val y = h * (1f - yProg)
-                            val alpha = (1f - yProg).coerceIn(0f, 1f) * 0.85f
+                            val alpha = (1f - yProg).coerceIn(0f, 1f) * 0.92f
                             drawCircle(
-                                color = if (i % 2 == 0) Color(0xFFFFEA66).copy(alpha = alpha) else Color(0xFFFF5E1A).copy(alpha = alpha),
-                                radius = 2.6f + (i % 3) * 1.4f,
+                                color = when (i % 3) {
+                                    0 -> Color(0xFFFFF499).copy(alpha = alpha)
+                                    1 -> Color(0xFFFF9800).copy(alpha = alpha)
+                                    else -> Color(0xFFFF3D00).copy(alpha = alpha)
+                                },
+                                radius = 2.4f + (i % 4) * 1.35f,
                                 center = Offset(x, y)
                             )
+                        }
+                        // Touch-responsive molten magma fracture burst under finger
+                        val p = lastTouchPos.value
+                        if (touchRippleAlpha > 0.01f && p != Offset.Unspecified) {
+                            val rBurst = 98f * touchRippleExpand
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(
+                                        Color(0xFFFFEE58).copy(alpha = 0.48f * touchRippleAlpha),
+                                        Color(0xFFFF3D00).copy(alpha = 0.32f * touchRippleAlpha),
+                                        Color.Transparent
+                                    ),
+                                    center = p,
+                                    radius = rBurst
+                                ),
+                                radius = rBurst,
+                                center = p
+                            )
+                            for (i in 0 until 7) {
+                                val a = (i * (2f * PI / 7f) + 0.25f).toFloat()
+                                val len = rBurst * (0.72f + (i % 2) * 0.32f)
+                                val end = Offset(p.x + cos(a) * len, p.y + sin(a) * len)
+                                drawLine(
+                                    color = Color(0xFFFF3D00).copy(alpha = 0.65f * touchRippleAlpha),
+                                    start = p,
+                                    end = end,
+                                    strokeWidth = 6.0f,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = Color(0xFFFFF07A).copy(alpha = 0.95f * touchRippleAlpha),
+                                    start = p,
+                                    end = end,
+                                    strokeWidth = 2.0f,
+                                    cap = StrokeCap.Round
+                                )
+                            }
                         }
                     }
 
