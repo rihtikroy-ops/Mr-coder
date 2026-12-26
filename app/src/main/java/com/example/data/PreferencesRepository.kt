@@ -18,6 +18,10 @@ import com.example.model.FlatColorConfig
 import com.example.model.LibraryDisplayOptions
 import com.example.model.LibraryViewMode
 import com.example.model.PlayerSettings
+import com.example.model.PremiumConfig
+import com.example.model.PremiumFeatureId
+import com.example.model.GestureMacroSlot
+import com.example.model.AdminAuthHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -102,6 +106,17 @@ class PreferencesRepository(private val context: Context) {
         val UPDATE_REPO = stringPreferencesKey("update_github_repo")
         val THEME_BG_OVERRIDES = stringSetPreferencesKey("theme_bg_overrides")
         val RESUME_PREFIX = "resume_"
+
+        // Premium Features & Admin Control Panel
+        val PREM_ENABLED = stringSetPreferencesKey("prem_enabled_features")
+        val PREM_PARALLAX = floatPreferencesKey("prem_parallax_intensity")
+        val PREM_EDGE_LIGHT = floatPreferencesKey("prem_edge_light_intensity")
+        val PREM_MAX_VOL_BOOST = intPreferencesKey("prem_max_vol_boost")
+        val PREM_VAULT_PRIMARY_HASH = stringPreferencesKey("prem_vault_primary_hash")
+        val PREM_VAULT_DECOY_HASH = stringPreferencesKey("prem_vault_decoy_hash")
+        val PREM_VAULT_FOLDERS = stringSetPreferencesKey("prem_vault_folders")
+        val PREM_MACROS = stringSetPreferencesKey("prem_gesture_macros")
+        val PREM_BIOMETRIC_ADMIN = booleanPreferencesKey("prem_biometric_admin")
     }
 
     val activeThemeFlow: Flow<AppThemeId> = context.prismDataStore.data.map { prefs ->
@@ -222,6 +237,60 @@ class PreferencesRepository(private val context: Context) {
                     if (path.isNotBlank() && File(path).exists()) put(k, path)
                 }
             }
+        }
+    }
+
+    val premiumConfigFlow: Flow<PremiumConfig> = context.prismDataStore.data.map { p ->
+        val rawMacros = p[Keys.PREM_MACROS] ?: emptySet()
+        val macroMap = GestureMacroSlot.entries.associate { it.name to it.defaultAction.name }.toMutableMap()
+        rawMacros.forEach { entry ->
+            val idx = entry.indexOf('|')
+            if (idx > 0) {
+                macroMap[entry.substring(0, idx)] = entry.substring(idx + 1)
+            }
+        }
+        PremiumConfig(
+            enabledFeatures = p[Keys.PREM_ENABLED] ?: PremiumFeatureId.defaultEnabledNames,
+            parallaxIntensity = p[Keys.PREM_PARALLAX] ?: 0.65f,
+            edgeLightIntensity = p[Keys.PREM_EDGE_LIGHT] ?: 0.68f,
+            maxVolumeBoostPercent = p[Keys.PREM_MAX_VOL_BOOST] ?: 300,
+            vaultPrimaryPinHash = p[Keys.PREM_VAULT_PRIMARY_HASH] ?: AdminAuthHelper.sha256("2580"),
+            vaultDecoyPinHash = p[Keys.PREM_VAULT_DECOY_HASH] ?: AdminAuthHelper.sha256("0000"),
+            vaultLockedFolderPaths = p[Keys.PREM_VAULT_FOLDERS] ?: emptySet(),
+            gestureMacros = macroMap,
+            biometricAdminEnabled = p[Keys.PREM_BIOMETRIC_ADMIN] ?: true
+        )
+    }
+
+    suspend fun updatePremiumConfig(transform: (PremiumConfig) -> PremiumConfig) {
+        context.prismDataStore.edit { p ->
+            val rawMacros = p[Keys.PREM_MACROS] ?: emptySet()
+            val macroMap = GestureMacroSlot.entries.associate { it.name to it.defaultAction.name }.toMutableMap()
+            rawMacros.forEach { entry ->
+                val idx = entry.indexOf('|')
+                if (idx > 0) macroMap[entry.substring(0, idx)] = entry.substring(idx + 1)
+            }
+            val current = PremiumConfig(
+                enabledFeatures = p[Keys.PREM_ENABLED] ?: PremiumFeatureId.defaultEnabledNames,
+                parallaxIntensity = p[Keys.PREM_PARALLAX] ?: 0.65f,
+                edgeLightIntensity = p[Keys.PREM_EDGE_LIGHT] ?: 0.68f,
+                maxVolumeBoostPercent = p[Keys.PREM_MAX_VOL_BOOST] ?: 300,
+                vaultPrimaryPinHash = p[Keys.PREM_VAULT_PRIMARY_HASH] ?: AdminAuthHelper.sha256("2580"),
+                vaultDecoyPinHash = p[Keys.PREM_VAULT_DECOY_HASH] ?: AdminAuthHelper.sha256("0000"),
+                vaultLockedFolderPaths = p[Keys.PREM_VAULT_FOLDERS] ?: emptySet(),
+                gestureMacros = macroMap,
+                biometricAdminEnabled = p[Keys.PREM_BIOMETRIC_ADMIN] ?: true
+            )
+            val next = transform(current)
+            p[Keys.PREM_ENABLED] = next.enabledFeatures
+            p[Keys.PREM_PARALLAX] = next.parallaxIntensity.coerceIn(0f, 1f)
+            p[Keys.PREM_EDGE_LIGHT] = next.edgeLightIntensity.coerceIn(0f, 1f)
+            p[Keys.PREM_MAX_VOL_BOOST] = next.maxVolumeBoostPercent.coerceIn(100, 300)
+            p[Keys.PREM_VAULT_PRIMARY_HASH] = next.vaultPrimaryPinHash
+            p[Keys.PREM_VAULT_DECOY_HASH] = next.vaultDecoyPinHash
+            p[Keys.PREM_VAULT_FOLDERS] = next.vaultLockedFolderPaths
+            p[Keys.PREM_MACROS] = next.gestureMacros.entries.map { "${it.key}|${it.value}" }.toSet()
+            p[Keys.PREM_BIOMETRIC_ADMIN] = next.biometricAdminEnabled
         }
     }
 

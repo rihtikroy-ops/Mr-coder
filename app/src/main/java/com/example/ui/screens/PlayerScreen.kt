@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Headphones
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,14 +91,22 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.model.AspectRatioMode
+import com.example.model.GestureMacroSlot
+import com.example.model.MacroAction
 import com.example.model.MediaKind
 import com.example.model.PlaybackUiState
 import com.example.model.PlayerSettings
+import com.example.model.PremiumConfig
+import com.example.model.PremiumFeatureId
 import com.example.player.SharedPlayerBridge
 import com.example.ui.components.PrismMediaProgressBar
 import com.example.ui.components.PrismText
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.LocalPrismTheme
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.TextButton
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.sin
@@ -111,6 +121,7 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onEnterPip: () -> Unit,
     onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
+    premiumConfig: PremiumConfig = PremiumConfig(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -150,6 +161,13 @@ fun PlayerScreen(
     var showEqDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showTracksDialog by remember { mutableStateOf(false) }
+    var showOverloadDialog by remember { mutableStateOf(false) }
+    var clarityBoostOn by remember { mutableStateOf(false) }
+    var overloadPercent by remember {
+        mutableFloatStateOf(
+            ((volumeLevel * 100f) + (settings.loudnessBoostMb / 10f)).coerceIn(0f, premiumConfig.maxVolumeBoostPercent.toFloat())
+        )
+    }
     var isLandscape by remember { mutableStateOf(false) }
     var manualOrientationOverride by remember(playbackState.currentItem?.id) {
         mutableStateOf<Boolean?>(null)
@@ -157,6 +175,34 @@ fun PlayerScreen(
 
     // Double-tap visual feedback
     var doubleTapHint by remember { mutableStateOf<String?>(null) }
+
+    val runMacro: (MacroAction) -> Unit = { action ->
+        val deltaSec = settings.doubleTapSeekSeconds
+        when (action) {
+            MacroAction.SKIP_BACK -> { SharedPlayerBridge.seekBy(-deltaSec * 1000L); doubleTapHint = "-${deltaSec}s" }
+            MacroAction.SKIP_FORWARD -> { SharedPlayerBridge.seekBy(deltaSec * 1000L); doubleTapHint = "+${deltaSec}s" }
+            MacroAction.PLAY_PAUSE -> { SharedPlayerBridge.togglePlayPause(); doubleTapHint = if (playbackState.isPlaying) "Paused" else "Playing" }
+            MacroAction.MUTE_TOGGLE -> { SharedPlayerBridge.toggleMute(); doubleTapHint = if (playbackState.isMuted) "Unmuted" else "Muted" }
+            MacroAction.LOCK_SCREEN -> { isLocked = true; controlsVisible = true; doubleTapHint = "Locked" }
+            MacroAction.NEXT_TRACK -> { SharedPlayerBridge.skipNext(); doubleTapHint = "Next" }
+            MacroAction.PREV_TRACK -> { SharedPlayerBridge.skipPrevious(); doubleTapHint = "Previous" }
+            MacroAction.CYCLE_ASPECT -> {
+                val entries = AspectRatioMode.entries
+                val next = entries[(entries.indexOf(playbackState.aspectRatio) + 1) % entries.size]
+                SharedPlayerBridge.setAspectRatio(next)
+                doubleTapHint = next.label
+            }
+            MacroAction.CYCLE_REPEAT -> { SharedPlayerBridge.cycleRepeatMode(); doubleTapHint = "Repeat" }
+            MacroAction.BOOST_CLARITY -> { clarityBoostOn = !clarityBoostOn; doubleTapHint = if (clarityBoostOn) "Clarity ON" else "Clarity OFF" }
+            MacroAction.BOOST_300_TOGGLE -> {
+                val boosting = settings.loudnessBoostMb > 0
+                val mb = if (boosting) 0 else 1000
+                onUpdateSettings { it.copy(loudnessBoostMb = mb) }
+                overloadPercent = if (boosting) (volumeLevel * 100f) else 200f
+                doubleTapHint = if (boosting) "Boost OFF" else "200% Boost!"
+            }
+        }
+    }
 
     val isAudioOnly = playbackState.currentItem?.kind == MediaKind.AUDIO
 
@@ -234,18 +280,30 @@ fun PlayerScreen(
                 viewWidth = it.width.toFloat().coerceAtLeast(1f)
                 viewHeight = it.height.toFloat().coerceAtLeast(1f)
             }
-            .pointerInput(isLocked, settings.swipeGesturesEnabled, settings.doubleTapSeekSeconds, playbackState.durationMs) {
+            .pointerInput(isLocked, settings.swipeGesturesEnabled, settings.doubleTapSeekSeconds, playbackState.durationMs, premiumConfig) {
+                val macrosEnabled = premiumConfig.isEnabled(PremiumFeatureId.GESTURE_MACRO_STUDIO)
                 detectTapGestures(
                     onTap = { controlsVisible = !controlsVisible },
+                    onLongPress = {
+                        if (isLocked || !macrosEnabled) return@detectTapGestures
+                        runMacro(premiumConfig.macroFor(GestureMacroSlot.LONG_PRESS_PLAYER))
+                    },
                     onDoubleTap = { offset ->
                         if (isLocked) return@detectTapGestures
-                        val deltaSec = settings.doubleTapSeekSeconds
                         if (offset.x < viewWidth * 0.35f) {
-                            SharedPlayerBridge.seekBy(-deltaSec * 1000L)
-                            doubleTapHint = "-${deltaSec}s"
+                            if (macrosEnabled) runMacro(premiumConfig.macroFor(GestureMacroSlot.DOUBLE_TAP_LEFT))
+                            else {
+                                val deltaSec = settings.doubleTapSeekSeconds
+                                SharedPlayerBridge.seekBy(-deltaSec * 1000L)
+                                doubleTapHint = "-${deltaSec}s"
+                            }
                         } else if (offset.x > viewWidth * 0.65f) {
-                            SharedPlayerBridge.seekBy(deltaSec * 1000L)
-                            doubleTapHint = "+${deltaSec}s"
+                            if (macrosEnabled) runMacro(premiumConfig.macroFor(GestureMacroSlot.DOUBLE_TAP_RIGHT))
+                            else {
+                                val deltaSec = settings.doubleTapSeekSeconds
+                                SharedPlayerBridge.seekBy(deltaSec * 1000L)
+                                doubleTapHint = "+${deltaSec}s"
+                            }
                         } else {
                             SharedPlayerBridge.togglePlayPause()
                         }
@@ -357,14 +415,17 @@ fun PlayerScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            // Subtle HDR Vivid edge glow sheen when enabled
-            if (settings.hdrBoostEnabled && !isInPipMode) {
+            // Subtle HDR Vivid / #39 Boost Clarity edge glow sheen when enabled
+            if ((settings.hdrBoostEnabled || clarityBoostOn) && !isInPipMode) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(
                             Brush.radialGradient(
-                                colors = listOf(Color.Transparent, theme.primary.copy(alpha = 0.05f)),
+                                colors = listOf(
+                                    Color.White.copy(alpha = if (clarityBoostOn) 0.055f else 0f),
+                                    theme.primary.copy(alpha = if (clarityBoostOn) 0.11f else 0.05f)
+                                ),
                                 radius = 1400f
                             )
                         )
@@ -639,6 +700,36 @@ fun PlayerScreen(
                                     onClick = { onUpdateSettings { it.copy(hdrBoostEnabled = !it.hdrBoostEnabled) } }
                                 )
                             }
+                            if (premiumConfig.isEnabled(PremiumFeatureId.BOOST_CLARITY_HDR)) {
+                                item {
+                                    PlayerChipButton(
+                                        label = if (clarityBoostOn) "Clarity ON" else "Clarity",
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        active = clarityBoostOn,
+                                        onClick = {
+                                            clarityBoostOn = !clarityBoostOn
+                                            doubleTapHint = if (clarityBoostOn) "Clarity HDR Boost ON" else "Clarity OFF"
+                                        }
+                                    )
+                                }
+                            }
+                            if (premiumConfig.isEnabled(PremiumFeatureId.VOLUME_OVERLOAD_300)) {
+                                item {
+                                    val boostLabel = if (settings.loudnessBoostMb > 0) {
+                                        "${(100 + settings.loudnessBoostMb / 10).coerceAtMost(premiumConfig.maxVolumeBoostPercent)}%"
+                                    } else "Vol+"
+                                    PlayerChipButton(
+                                        label = boostLabel,
+                                        icon = Icons.Rounded.VolumeUp,
+                                        active = settings.loudnessBoostMb > 0,
+                                        onClick = {
+                                            overloadPercent = ((volumeLevel * 100f) + (settings.loudnessBoostMb / 10f))
+                                                .coerceIn(0f, premiumConfig.maxVolumeBoostPercent.toFloat())
+                                            showOverloadDialog = true
+                                        }
+                                    )
+                                }
+                            }
                         }
 
                         // Progress bar with small DOT indicator:
@@ -711,6 +802,54 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+
+    if (showOverloadDialog) {
+        val maxBoost = premiumConfig.maxVolumeBoostPercent.toFloat().coerceIn(100f, 300f)
+        val isOverload = overloadPercent > 100f
+        val barColor = if (isOverload) Color(0xFFFF3D3D) else Color(0xFF00D4FF)
+        AlertDialog(
+            onDismissRequest = { showOverloadDialog = false },
+            containerColor = theme.menuBg,
+            icon = { Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = barColor) },
+            title = {
+                PrismText(
+                    if (isOverload) "Overload Boost ${overloadPercent.toInt()}%" else "Volume ${overloadPercent.toInt()}%",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (isOverload) "Warning: High loudness boost active via Android LoudnessEnhancer."
+                        else "Slide past 100% to unlock molten-red audio overload boost up to ${maxBoost.toInt()}%.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isOverload) Color(0xFFFF8A80) else theme.textSecondary
+                    )
+                    Slider(
+                        value = overloadPercent.coerceIn(0f, maxBoost),
+                        onValueChange = { nextPct ->
+                            overloadPercent = nextPct
+                            val sysFrac = (nextPct / 100f).coerceIn(0f, 1f)
+                            volumeLevel = sysFrac
+                            val maxSys = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                            audioManager.setStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                                (sysFrac * maxSys).toInt().coerceIn(0, maxSys),
+                                0
+                            )
+                            val extraMb = ((nextPct - 100f).coerceAtLeast(0f) * 10f).toInt().coerceIn(0, 2000)
+                            onUpdateSettings { it.copy(loudnessBoostMb = extraMb) }
+                        },
+                        valueRange = 0f..maxBoost,
+                        colors = SliderDefaults.colors(thumbColor = barColor, activeTrackColor = barColor)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOverloadDialog = false }) { Text("Done", color = theme.primary) }
+            }
+        )
     }
 
     if (showSpeedDialog) {

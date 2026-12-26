@@ -76,6 +76,11 @@ private fun defaultBgResFor(themeId: AppThemeId): Int? = when (themeId) {
     AppThemeId.AMBIENT_SYNC -> R.drawable.img_theme_ambient
     AppThemeId.SUNSET_TROPICAL -> R.drawable.img_theme_sunset_tropical
     AppThemeId.COMING_SOON -> null
+    AppThemeId.THUNDERSTORM -> null
+    AppThemeId.FERROFLUID -> null
+    AppThemeId.MERCURY_METAL -> null
+    AppThemeId.PHOENIX_EMBER -> null
+    AppThemeId.LIVING_MOSS -> null
 }
 
 @Composable
@@ -92,6 +97,8 @@ fun ThemesScreen(
     onPickThemeBg: (AppThemeId, Uri) -> Unit,
     onClearThemeBg: (AppThemeId) -> Unit,
     onResetThemes: () -> Unit,
+    premiumConfig: com.example.model.PremiumConfig = com.example.model.PremiumConfig(),
+    onOpenPremiumAdmin: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -134,12 +141,12 @@ fun ThemesScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     PrismText(
-                        text = "10 Live Themes Studio",
+                        text = "Live Themes Studio",
                         style = MaterialTheme.typography.headlineMedium,
                         isHeroTitle = true
                     )
                     Text(
-                        text = "Instant full-app restyling, default wallpapers & custom backgrounds",
+                        text = "14 live HDR themes • PRO themes controlled in Premium Admin",
                         style = MaterialTheme.typography.bodyMedium,
                         color = theme.textSecondary
                     )
@@ -301,17 +308,19 @@ fun ThemesScreen(
             }
         }
 
-        // Theme cards 1–10
-        items(AppThemeId.entries, key = { it.name }) { item ->
+        // Theme cards (all standard + 8 PRO themes)
+        items(AppThemeId.entries.filter { !it.isComingSoon }, key = { it.name }) { item ->
             val overrideForCard = themeBgOverrides[item.name]
                 ?: if (item == AppThemeId.CUSTOM_STUDIO) customConfig.backgroundImagePath else null
+            val isAllowed = premiumConfig.isThemeAllowed(item)
             ThemeShowcaseCard(
                 themeId = item,
                 isActive = activeTheme == item,
+                isLockedByAdmin = item.isPremium && !isAllowed,
                 customBgPath = overrideForCard,
                 onClick = {
-                    if (item.isComingSoon) {
-                        onSelectTheme(item)
+                    if (item.isPremium && !isAllowed) {
+                        onOpenPremiumAdmin()
                     } else {
                         onSelectTheme(item)
                         if (item == AppThemeId.FLAT_COLOR) {
@@ -332,6 +341,7 @@ fun ThemesScreen(
 private fun ThemeShowcaseCard(
     themeId: AppThemeId,
     isActive: Boolean,
+    isLockedByAdmin: Boolean = false,
     customBgPath: String?,
     onClick: () -> Unit
 ) {
@@ -349,6 +359,11 @@ private fun ThemeShowcaseCard(
             AppThemeId.AMBIENT_SYNC -> Brush.linearGradient(listOf(Color(0xFF00F5D4), Color(0xFF9B5DE5), Color(0xFFF15BB5)))
             AppThemeId.SUNSET_TROPICAL -> Brush.linearGradient(listOf(Color(0xFFFF6B9D), Color(0xFFFFB347), Color(0xFF2CE3D6)))
             AppThemeId.COMING_SOON -> Brush.linearGradient(listOf(Color(0xFF242B3D), Color(0xFF3E4A68), Color(0xFF191F2E)))
+            AppThemeId.THUNDERSTORM -> Brush.linearGradient(listOf(Color(0xFF0B1C36), Color(0xFF1F4E7A), Color(0xFF9EE4FF)))
+            AppThemeId.FERROFLUID -> Brush.linearGradient(listOf(Color(0xFF030508), Color(0xFF283447), Color(0xFFC6D4E6)))
+            AppThemeId.MERCURY_METAL -> Brush.linearGradient(listOf(Color(0xFF232C38), Color(0xFFB5C7DB), Color(0xFFFFFFFF)))
+            AppThemeId.PHOENIX_EMBER -> Brush.linearGradient(listOf(Color(0xFF1A0502), Color(0xFFFF5500), Color(0xFFFFD84D)))
+            AppThemeId.LIVING_MOSS -> Brush.linearGradient(listOf(Color(0xFF062113), Color(0xFF1D6E43), Color(0xFF5AE89C)))
         }
     }
 
@@ -425,6 +440,19 @@ private fun ThemeShowcaseCard(
                                 "SOON",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = activeSpec.secondary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (themeId.isPremium) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = (if (isLockedByAdmin) Color(0xFFFF5252) else activeSpec.primary).copy(alpha = 0.22f)
+                        ) {
+                            Text(
+                                if (isLockedByAdmin) "OFF" else "PRO",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isLockedByAdmin) Color(0xFFFF5252) else activeSpec.primary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }

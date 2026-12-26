@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -191,7 +192,7 @@ object SharedPlayerBridge {
         settings: PlayerSettings
     ) {
         val mediaItems = items.map { item ->
-            MediaItem.Builder()
+            val builder = MediaItem.Builder()
                 .setMediaId(item.id)
                 .setUri(item.uriString)
                 .setMediaMetadata(
@@ -200,7 +201,8 @@ object SharedPlayerBridge {
                         .setArtist(item.folderName)
                         .build()
                 )
-                .build()
+            inferExplicitMimeType(item)?.let { builder.setMimeType(it) }
+            builder.build()
         }
         player.setMediaItems(mediaItems, startIndex, startPosMs.coerceAtLeast(0L))
         player.setPlaybackSpeed(settings.defaultSpeed)
@@ -384,6 +386,15 @@ object SharedPlayerBridge {
         tracks.groups.forEachIndexed { gIdx, group ->
             for (tIdx in 0 until group.length) {
                 val format = group.getTrackFormat(tIdx)
+                val codecLabel = formatCodecLabel(format.sampleMimeType)
+                val channelLabel = when (format.channelCount) {
+                    1 -> "Mono"
+                    2 -> "Stereo"
+                    6 -> "5.1ch"
+                    8 -> "7.1ch"
+                    in 3..16 -> "${format.channelCount}ch"
+                    else -> ""
+                }
                 val info = TrackInfo(
                     groupIndex = gIdx,
                     trackIndex = tIdx,
@@ -392,6 +403,10 @@ object SharedPlayerBridge {
                         else if (group.type == C.TRACK_TYPE_VIDEO && format.height > 0) append("${format.height}p")
                         else if (!format.language.isNullOrBlank()) append(format.language?.uppercase())
                         else append("Track ${tIdx + 1}")
+                        if (group.type == C.TRACK_TYPE_AUDIO) {
+                            if (codecLabel.isNotBlank()) append(" • $codecLabel")
+                            if (channelLabel.isNotBlank()) append(" • $channelLabel")
+                        }
                         if (format.sampleRate > 0) append(" • ${format.sampleRate / 1000}kHz")
                     },
                     language = format.language ?: "",
@@ -422,5 +437,46 @@ object SharedPlayerBridge {
                 videoHeight = if (useFallback) fallbackH else cur.videoHeight
             )
         }
+    }
+
+    private fun inferExplicitMimeType(item: MediaItemModel): String? {
+        val ext = item.fileExtension.ifBlank {
+            item.uriString.substringBefore('?').substringAfterLast('.', "")
+        }.lowercase()
+        return when (ext) {
+            "ac3" -> MimeTypes.AUDIO_AC3
+            "eac3", "ec3" -> MimeTypes.AUDIO_E_AC3
+            "ac4" -> MimeTypes.AUDIO_AC4
+            "aac", "aac3", "adts" -> MimeTypes.AUDIO_AAC
+            "dts" -> MimeTypes.AUDIO_DTS
+            "dtshd" -> MimeTypes.AUDIO_DTS_HD
+            "truehd", "thd", "mlp" -> MimeTypes.AUDIO_TRUEHD
+            "flac" -> MimeTypes.AUDIO_FLAC
+            "alac" -> MimeTypes.AUDIO_ALAC
+            "opus" -> MimeTypes.AUDIO_OPUS
+            "m3u8" -> MimeTypes.APPLICATION_M3U8
+            "mpd" -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
+    }
+
+    private fun formatCodecLabel(mime: String?): String = when (mime?.lowercase()) {
+        MimeTypes.AUDIO_AC3 -> "AC3"
+        MimeTypes.AUDIO_E_AC3 -> "E-AC3"
+        MimeTypes.AUDIO_E_AC3_JOC -> "E-AC3 Atmos"
+        MimeTypes.AUDIO_AC4 -> "AC-4"
+        MimeTypes.AUDIO_AAC -> "AAC"
+        MimeTypes.AUDIO_DTS -> "DTS"
+        MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+        MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+        MimeTypes.AUDIO_FLAC -> "FLAC"
+        MimeTypes.AUDIO_ALAC -> "ALAC"
+        MimeTypes.AUDIO_OPUS -> "Opus"
+        MimeTypes.AUDIO_VORBIS -> "Vorbis"
+        MimeTypes.AUDIO_MPEG -> "MP3"
+        MimeTypes.AUDIO_MPEG_L2 -> "MP2"
+        MimeTypes.AUDIO_WAV -> "WAV"
+        MimeTypes.AUDIO_RAW -> "PCM"
+        else -> ""
     }
 }

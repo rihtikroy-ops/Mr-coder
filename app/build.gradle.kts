@@ -111,7 +111,9 @@ dependencies {
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.session)
   implementation(libs.androidx.media3.common)
+  implementation(libs.jellyfin.media3.ffmpeg.decoder)
   implementation(libs.androidx.documentfile)
+  implementation(libs.androidx.biometric)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

@@ -4,18 +4,24 @@ enum class AppThemeId(
     val number: Int,
     val title: String,
     val subtitle: String,
-    val isComingSoon: Boolean = false
+    val isComingSoon: Boolean = false,
+    val isPremium: Boolean = false
 ) {
     FLAT_COLOR(1, "Flat Color Pro", "Modify every color, gradient, shade & depth"),
     NEON_GLOW(2, "Neon Glow", "Electric neon UI, text, folders & menus"),
     FROSTY_GLASS(3, "Frosty Freeze", "Frozen crystal glass lake aesthetic"),
-    ANIMATED_UI(4, "Fully Animated", "Living kinetic buttons, tabs, text & sliders"),
-    LIQUID_GLASS(5, "Liquid Glass", "Transparent fluid glass reacting to touch"),
-    LAVA_HOT(6, "Lava Hot", "Molten magma glow across every control"),
+    ANIMATED_UI(4, "Fully Animated", "Living kinetic buttons, tabs, text & sliders", isPremium = true),
+    LIQUID_GLASS(5, "Liquid Glass", "Transparent fluid glass reacting to touch", isPremium = true),
+    LAVA_HOT(6, "Lava Hot", "Molten magma glow across every control", isPremium = true),
     CUSTOM_STUDIO(7, "Custom Studio", "Gallery images & colors on any UI slot"),
     AMBIENT_SYNC(8, "Ambient Music", "Beat-reactive colors & jumping music text"),
     SUNSET_TROPICAL(9, "Sunset Tropical", "Safe golden-hour coral ocean glass theme"),
-    COMING_SOON(10, "Coming Soon", "Next-gen holographic theme in progress", isComingSoon = true)
+    COMING_SOON(10, "Coming Soon", "Next-gen holographic theme in progress", isComingSoon = true),
+    THUNDERSTORM(11, "Thunderstorm UI", "Live storm clouds, rain streaks & lightning flashes", isPremium = true),
+    FERROFLUID(12, "Magnetic Ferrofluid", "Liquid obsidian chrome spikes pulsing with sound", isPremium = true),
+    MERCURY_METAL(13, "Mercury Liquid Metal", "T-1000 liquid silver sheen & morphing puddles", isPremium = true),
+    PHOENIX_EMBER(14, "Phoenix Ember Ash", "Burning obsidian, rising embers & fiery ash drift", isPremium = true),
+    LIVING_MOSS(15, "Living Moss Raindrop", "Deep emerald moss glass with sliding rain droplets", isPremium = true)
 }
 
 data class FlatColorConfig(

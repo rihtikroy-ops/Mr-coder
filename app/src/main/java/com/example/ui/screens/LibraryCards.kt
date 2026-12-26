@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,12 +61,17 @@ fun FolderListCard(
     folder: MediaFolder,
     display: LibraryDisplayOptions,
     compact: Boolean,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     onRemove: (() -> Unit)?
 ) {
     val theme = LocalPrismTheme.current
     PrismSurfaceCard(
         onClick = onClick,
+        onLongClick = onLongClick,
+        isSelected = isSelected,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("folder_card_${folder.name}")
@@ -115,7 +122,14 @@ fun FolderListCard(
                         )
                     }
                 }
-                if (onRemove != null) {
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        tint = if (isSelected) theme.primary else theme.textSecondary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                } else if (onRemove != null) {
                     IconButton(onClick = onRemove) {
                         Icon(
                             Icons.Rounded.DeleteOutline,
@@ -162,12 +176,17 @@ fun FolderGridCard(
     folder: MediaFolder,
     display: LibraryDisplayOptions,
     compactGrid: Boolean,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPrismTheme.current
     PrismSurfaceCard(
         onClick = onClick,
+        onLongClick = onLongClick,
+        isSelected = isSelected,
         modifier = modifier.testTag("folder_grid_${folder.name}")
     ) {
         Column(
@@ -179,6 +198,14 @@ fun FolderGridCard(
         ) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 PrismFolderIcon(isHidden = folder.isHidden, size = if (compactGrid) 46.dp else 56.dp)
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        tint = if (isSelected) theme.primary else theme.textSecondary,
+                        modifier = Modifier.align(Alignment.TopStart).size(22.dp)
+                    )
+                }
                 if (display.showNewBadge && folder.isNewlyCreated) {
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
                         TinyBadge("NEW", theme.primary)
@@ -244,11 +271,16 @@ fun MediaListCard(
     item: MediaItemModel,
     display: LibraryDisplayOptions,
     compact: Boolean,
-    onClick: () -> Unit
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val theme = LocalPrismTheme.current
     PrismSurfaceCard(
         onClick = onClick,
+        onLongClick = onLongClick,
+        isSelected = isSelected,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("media_card_${item.id}")
@@ -330,12 +362,21 @@ fun MediaListCard(
                         }
                     }
                 }
-                Icon(
-                    Icons.Rounded.PlayArrow,
-                    contentDescription = "Play ${item.title}",
-                    tint = theme.primary,
-                    modifier = Modifier.size(if (compact) 22.dp else 26.dp)
-                )
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        tint = if (isSelected) theme.primary else theme.textSecondary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                } else {
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = "Play ${item.title}",
+                        tint = theme.primary,
+                        modifier = Modifier.size(if (compact) 22.dp else 26.dp)
+                    )
+                }
             }
 
             if (!compact) {
@@ -369,12 +410,17 @@ fun MediaGridCard(
     item: MediaItemModel,
     display: LibraryDisplayOptions,
     compactGrid: Boolean,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPrismTheme.current
     PrismSurfaceCard(
         onClick = onClick,
+        onLongClick = onLongClick,
+        isSelected = isSelected,
         modifier = modifier.testTag("media_grid_${item.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -401,7 +447,17 @@ fun MediaGridCard(
                             .padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
-                if (display.showNewBadge && item.isNewlyCreated) {
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        tint = if (isSelected) theme.primary else Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(5.dp)
+                            .size(22.dp)
+                    )
+                } else if (display.showNewBadge && item.isNewlyCreated) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)

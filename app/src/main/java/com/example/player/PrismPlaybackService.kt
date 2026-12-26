@@ -18,6 +18,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
@@ -52,9 +54,16 @@ class PrismPlaybackService : MediaSessionService() {
         }
         ensureNotificationChannel()
 
+        // Prefer bundled FFmpeg audio decoder (org.jellyfin.media3:media3-ffmpeg-decoder)
+        // so AC3, E-AC3, AC4, AAC/HE-AAC/AAC3, DTS, TrueHD, and WMA always play reliably
+        // while keeping hardware video decoding intact with automatic fallback.
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
@@ -66,7 +75,7 @@ class PrismPlaybackService : MediaSessionService() {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+        val mediaSourceFactory = DefaultMediaSourceFactory(this, extractorsFactory)
             .setDataSourceFactory(DefaultDataSource.Factory(this, httpDataSourceFactory))
 
         val player = ExoPlayer.Builder(this, renderersFactory)

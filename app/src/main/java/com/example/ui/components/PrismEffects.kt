@@ -95,7 +95,12 @@ fun PrismBackdrop(
         theme.lavaEnabled ||
         theme.id == AppThemeId.FROSTY_GLASS ||
         theme.id == AppThemeId.NEON_GLOW ||
-        theme.id == AppThemeId.AMBIENT_SYNC
+        theme.id == AppThemeId.AMBIENT_SYNC ||
+        theme.id == AppThemeId.THUNDERSTORM ||
+        theme.id == AppThemeId.FERROFLUID ||
+        theme.id == AppThemeId.MERCURY_METAL ||
+        theme.id == AppThemeId.PHOENIX_EMBER ||
+        theme.id == AppThemeId.LIVING_MOSS
 
     val animPhaseState: State<Float> = if (needsBackdropAnim) {
         val infinite = rememberInfiniteTransition(label = "bg_fx")
@@ -106,8 +111,12 @@ fun PrismBackdrop(
                 tween(
                     durationMillis = when (theme.id) {
                         AppThemeId.ANIMATED_UI -> 3400
+                        AppThemeId.THUNDERSTORM -> 3600
+                        AppThemeId.FERROFLUID -> 3800
+                        AppThemeId.MERCURY_METAL -> 4400
                         AppThemeId.NEON_GLOW -> 4800
-                        else -> 7200
+                        AppThemeId.PHOENIX_EMBER -> 4200
+                        else -> 6800
                     },
                     easing = LinearEasing
                 ),
@@ -124,7 +133,12 @@ fun PrismBackdrop(
         theme.lavaEnabled ||
         theme.id == AppThemeId.ANIMATED_UI ||
         theme.id == AppThemeId.NEON_GLOW ||
-        theme.id == AppThemeId.FROSTY_GLASS
+        theme.id == AppThemeId.FROSTY_GLASS ||
+        theme.id == AppThemeId.THUNDERSTORM ||
+        theme.id == AppThemeId.FERROFLUID ||
+        theme.id == AppThemeId.MERCURY_METAL ||
+        theme.id == AppThemeId.PHOENIX_EMBER ||
+        theme.id == AppThemeId.LIVING_MOSS
     ) {
         Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
@@ -529,6 +543,204 @@ fun PrismBackdrop(
                                     cap = StrokeCap.Round
                                 )
                             }
+                        }
+                    }
+
+                    theme.id == AppThemeId.THUNDERSTORM -> {
+                        val flash = ((sin(animPhase * 3f) * sin(animPhase * 7f)).coerceAtLeast(0f))
+                        val lightningActive = flash > 0.86f
+                        val c1x = w * (0.28f + 0.16f * sin(animPhase * 0.7f))
+                        val c2x = w * (0.72f + 0.18f * cos(animPhase * 0.5f))
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0x661C3B63), Color.Transparent),
+                                center = Offset(c1x, h * 0.16f),
+                                radius = w * 0.65f
+                            ),
+                            radius = w * 0.65f,
+                            center = Offset(c1x, h * 0.16f)
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0x55224875), Color.Transparent),
+                                center = Offset(c2x, h * 0.28f),
+                                radius = w * 0.58f
+                            ),
+                            radius = w * 0.58f,
+                            center = Offset(c2x, h * 0.28f)
+                        )
+                        if (lightningActive) {
+                            val boltAlpha = ((flash - 0.86f) / 0.14f).coerceIn(0f, 1f)
+                            drawRect(Color(0xFF9EE4FF).copy(alpha = boltAlpha * 0.16f))
+                            val bx = w * (0.35f + 0.30f * ((sin(animPhase * 5f) + 1f) * 0.5f))
+                            val bolt = Path().apply {
+                                moveTo(bx, 0f)
+                                lineTo(bx - 28f, h * 0.16f)
+                                lineTo(bx + 18f, h * 0.22f)
+                                lineTo(bx - 36f, h * 0.46f)
+                                lineTo(bx + 8f, h * 0.52f)
+                                lineTo(bx - 20f, h * 0.72f)
+                            }
+                            drawPath(bolt, Color(0xFF7AD7FF).copy(alpha = boltAlpha * 0.48f), style = Stroke(width = 9f, cap = StrokeCap.Round))
+                            drawPath(bolt, Color.White.copy(alpha = boltAlpha * 0.92f), style = Stroke(width = 2.4f, cap = StrokeCap.Round))
+                        }
+                        val rainShift = (animPhase / (2f * PI).toFloat())
+                        for (i in 0 until 42) {
+                            val seed = i * 0.371f
+                            val rx = ((seed * 2.13f + rainShift * 0.35f) % 1f) * w
+                            val ry = ((seed * 1.91f + rainShift * (2.4f + (i % 3) * 0.6f)) % 1f) * h
+                            val len = 26f + (i % 4) * 14f
+                            drawLine(
+                                color = Color(0xFFB5E8FF).copy(alpha = 0.22f + (i % 3) * 0.09f),
+                                start = Offset(rx, ry),
+                                end = Offset(rx - len * 0.24f, ry + len),
+                                strokeWidth = 1.6f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+
+                    theme.id == AppThemeId.FERROFLUID -> {
+                        val energy = theme.ambientPulse.coerceIn(0f, 1f)
+                        val waveCenterY = h * 0.74f
+                        val spikes = 18
+                        val fluidPath = Path().apply {
+                            moveTo(0f, h)
+                            for (i in 0..spikes) {
+                                val t = i / spikes.toFloat()
+                                val x = t * w
+                                val wave = sin(animPhase * 2f + i * 0.9f) * 32f +
+                                    cos(animPhase * 3f - i * 1.4f) * (18f + energy * 46f)
+                                val spikePeak = if (i % 2 == 0) -(24f + energy * 68f) else 10f
+                                lineTo(x, waveCenterY + wave + spikePeak)
+                            }
+                            lineTo(w, h)
+                            close()
+                        }
+                        drawPath(
+                            path = fluidPath,
+                            brush = Brush.verticalGradient(
+                                listOf(Color(0xFF1F2A3A), Color(0xFF04060A), Color(0xFF010203)),
+                                startY = waveCenterY - 90f,
+                                endY = h
+                            )
+                        )
+                        drawPath(
+                            path = fluidPath,
+                            brush = Brush.horizontalGradient(
+                                listOf(Color(0x8856E0FF), Color.White.copy(alpha = 0.75f), Color(0x88C6D4E6))
+                            ),
+                            style = Stroke(width = 2.6f)
+                        )
+                        // Suspended magnetic chrome droplets
+                        for (i in 0 until 10) {
+                            val cx = w * (0.10f + 0.80f * (i / 9f))
+                            val cy = h * (0.28f + 0.14f * sin(animPhase * 1.4f + i * 0.8f))
+                            val r = 10f + (i % 3) * 8f + energy * 6f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xFFEAF4FF), Color(0xFF283447), Color(0xFF05070B)),
+                                    center = Offset(cx - r * 0.3f, cy - r * 0.35f),
+                                    radius = r * 1.3f
+                                ),
+                                radius = r,
+                                center = Offset(cx, cy)
+                            )
+                        }
+                    }
+
+                    theme.id == AppThemeId.MERCURY_METAL -> {
+                        val mx1 = w * (0.25f + 0.22f * cos(animPhase))
+                        val my1 = h * (0.30f + 0.16f * sin(animPhase * 1.3f))
+                        val mx2 = w * (0.76f + 0.20f * sin(animPhase))
+                        val my2 = h * (0.66f + 0.18f * cos(animPhase * 1.1f))
+                        listOf(Triple(mx1, my1, w * 0.44f), Triple(mx2, my2, w * 0.48f)).forEach { (cx, cy, rr) ->
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xCCE8F1FC), Color(0x668DA0B8), Color(0x22202733), Color.Transparent),
+                                    center = Offset(cx - rr * 0.15f, cy - rr * 0.2f),
+                                    radius = rr
+                                ),
+                                radius = rr,
+                                center = Offset(cx, cy)
+                            )
+                        }
+                        val sweep = w * (0.1f + 0.8f * ((sin(animPhase) + 1f) * 0.5f))
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                listOf(Color.Transparent, Color(0x38FFFFFF), Color(0x16B4CCE8), Color.Transparent),
+                                start = Offset(sweep - 220f, 0f),
+                                end = Offset(sweep + 180f, h)
+                            )
+                        )
+                    }
+
+                    theme.id == AppThemeId.PHOENIX_EMBER -> {
+                        val pulse = (sin(animPhase * 2f) * 0.5f + 0.5f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color(0xFFFF6600).copy(alpha = 0.18f + pulse * 0.12f),
+                                    Color(0xFFFF2200).copy(alpha = 0.42f + pulse * 0.16f)
+                                ),
+                                startY = h * 0.42f,
+                                endY = h
+                            )
+                        )
+                        val drift = animPhase / (2f * PI).toFloat()
+                        for (i in 0 until 32) {
+                            val seed = i * 0.618f
+                            val x = ((seed * 2.91f + sin(animPhase * 1.4f + i) * 0.055f) % 1f) * w
+                            val prog = (drift * (1.2f + (i % 4) * 0.35f) + seed) % 1f
+                            val y = h * (1f - prog)
+                            val a = (1f - prog).coerceIn(0f, 1f)
+                            val isAsh = i % 4 == 0
+                            drawCircle(
+                                color = if (isAsh) Color(0xFF9E9288).copy(alpha = a * 0.55f)
+                                else if (i % 2 == 0) Color(0xFFFFE169).copy(alpha = a * 0.90f)
+                                else Color(0xFFFF661A).copy(alpha = a * 0.85f),
+                                radius = if (isAsh) 3.2f else (1.9f + (i % 3) * 1.3f),
+                                center = Offset(x, y)
+                            )
+                        }
+                    }
+
+                    theme.id == AppThemeId.LIVING_MOSS -> {
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                listOf(Color(0x401E7047), Color.Transparent, Color(0x362CE3B6)),
+                                start = Offset(0f, 0f),
+                                end = Offset(w, h)
+                            )
+                        )
+                        // Sunbeam shafts through botanical glass
+                        val beamX = w * (0.20f + 0.55f * ((sin(animPhase * 0.8f) + 1f) * 0.5f))
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                listOf(Color.Transparent, Color(0x268AF5B8), Color.Transparent),
+                                start = Offset(beamX - 180f, 0f),
+                                end = Offset(beamX + 160f, h)
+                            )
+                        )
+                        // Glistening condensed water droplets sliding down glass
+                        val drip = animPhase / (2f * PI).toFloat()
+                        for (i in 0 until 20) {
+                            val seed = i * 0.431f
+                            val dx = ((seed * 3.1f) % 1f) * w
+                            val speed = 0.5f + (i % 4) * 0.25f
+                            val dy = ((drip * speed + seed) % 1f) * h
+                            val r = 2.6f + (i % 4) * 1.8f
+                            drawCircle(
+                                color = Color(0xFF9DF2C4).copy(alpha = 0.36f),
+                                radius = r,
+                                center = Offset(dx, dy)
+                            )
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.65f),
+                                radius = r * 0.32f,
+                                center = Offset(dx - r * 0.28f, dy - r * 0.28f)
+                            )
                         }
                     }
 

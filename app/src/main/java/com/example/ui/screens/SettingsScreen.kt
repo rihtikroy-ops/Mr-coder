@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -61,6 +62,9 @@ fun SettingsScreen(
     onUpdateSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
     onOpenThemes: () -> Unit,
     onResetThemes: () -> Unit,
+    onOpenPremiumFeatures: () -> Unit = {},
+    premiumEnabledCount: Int = 0,
+    premiumTotalCount: Int = 19,
     onRequestVisualizerPermission: () -> Unit,
     onSaveUpdateRepo: (String) -> Unit,
     onCheckForUpdates: (String) -> Unit,
@@ -295,7 +299,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         PrismActionButton(
-                            label = "10 Themes",
+                            label = "Themes Studio",
                             icon = Icons.Rounded.Palette,
                             onClick = onOpenThemes,
                             filled = true,
@@ -309,6 +313,15 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    PrismActionButton(
+                        label = "Premium Features ($premiumEnabledCount/$premiumTotalCount)",
+                        icon = Icons.Rounded.WorkspacePremium,
+                        onClick = onOpenPremiumFeatures,
+                        filled = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setting_open_premium_btn")
+                    )
                 }
             }
         }

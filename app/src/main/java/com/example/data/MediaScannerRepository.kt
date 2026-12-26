@@ -14,17 +14,182 @@ import com.example.model.MediaItemModel
 import com.example.model.MediaKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 class MediaScannerRepository(private val context: Context) {
 
+    private val cacheFile: File get() = File(context.cacheDir, "mrplayer_library_cache.json")
+
+    suspend fun loadCachedFolders(showHiddenFolders: Boolean): List<MediaFolder> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!cacheFile.exists()) return@withContext emptyList()
+            val arr = JSONArray(cacheFile.readText())
+            val out = mutableListOf<MediaFolder>()
+            for (i in 0 until arr.length()) {
+                val fo = arr.getJSONObject(i)
+                val isHidden = fo.optBoolean("h", false)
+                if (isHidden && !showHiddenFolders) continue
+                val itemsArr = fo.optJSONArray("items") ?: JSONArray()
+                val items = mutableListOf<MediaItemModel>()
+                for (j in 0 until itemsArr.length()) {
+                    val io = itemsArr.getJSONObject(j)
+                    val ih = io.optBoolean("h", false)
+                    if (ih && !showHiddenFolders) continue
+                    items.add(
+                        MediaItemModel(
+                            id = io.getString("id"),
+                            title = io.getString("t"),
+                            uriString = io.getString("u"),
+                            folderName = io.getString("fn"),
+                            folderPath = io.getString("fp"),
+                            isHidden = ih,
+                            kind = if (io.optString("k") == "A") MediaKind.AUDIO else MediaKind.VIDEO,
+                            sizeBytes = io.optLong("sz", 0L),
+                            durationMs = io.optLong("d", 0L),
+                            resolutionLabel = io.optString("r", ""),
+                            isStream = io.optBoolean("st", false),
+                            fileExtension = io.optString("ex", ""),
+                            dateAddedMs = io.optLong("da", 0L),
+                            dateModifiedMs = io.optLong("dm", 0L),
+                            lastOpenedMs = io.optLong("lo", 0L)
+                        )
+                    )
+                }
+                if (items.isNotEmpty()) {
+                    out.add(
+                        MediaFolder(
+                            path = fo.getString("p"),
+                            name = fo.getString("n"),
+                            isHidden = isHidden,
+                            treeUriString = fo.optString("tu").takeIf { it.isNotBlank() },
+                            items = items,
+                            lastOpenedMs = fo.optLong("lo", 0L)
+                        )
+                    )
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCachedFolders(folders: List<MediaFolder>) {
+        runCatching {
+            val arr = JSONArray()
+            folders.forEach { f ->
+                val itemsArr = JSONArray()
+                f.items.forEach { m ->
+                    itemsArr.put(
+                        JSONObject().apply {
+                            put("id", m.id)
+                            put("t", m.title)
+                            put("u", m.uriString)
+                            put("fn", m.folderName)
+                            put("fp", m.folderPath)
+                            put("h", m.isHidden)
+                            put("k", if (m.kind == MediaKind.AUDIO) "A" else "V")
+                            put("sz", m.sizeBytes)
+                            put("d", m.durationMs)
+                            put("r", m.resolutionLabel)
+                            put("st", m.isStream)
+                            put("ex", m.fileExtension)
+                            put("da", m.dateAddedMs)
+                            put("dm", m.dateModifiedMs)
+                            put("lo", m.lastOpenedMs)
+                        }
+                    )
+                }
+                arr.put(
+                    JSONObject().apply {
+                        put("p", f.path)
+                        put("n", f.name)
+                        put("h", f.isHidden)
+                        put("tu", f.treeUriString ?: "")
+                        put("lo", f.lastOpenedMs)
+                        put("items", itemsArr)
+                    }
+                )
+            }
+            cacheFile.writeText(arr.toString())
+        }
+    }
+
+    /**
+     * Ultra-fast Phase 1 scan: queries indexed MediaStore Video + Audio + saved streams only (~80ms)
+     * so the Library renders immediately before the deep .dot / SD card scan completes.
+     */
+    suspend fun scanQuickFolders(
+        savedStreams: Set<String>,
+        showHiddenFolders: Boolean
+    ): List<MediaFolder> = withContext(Dispatchers.IO) {
+        val grouped = linkedMapOf<String, MutableList<MediaItemModel>>()
+        val folderNames = mutableMapOf<String, String>()
+        val hiddenFlags = mutableMapOf<String, Boolean>()
+        val seenKeys = hashSetOf<String>()
+
+        fun canonicalizeKey(raw: String): String {
+            var k = raw.trim().replace('\\', '/').lowercase()
+            if (k.startsWith("file://")) k = k.removePrefix("file://")
+            if (k.startsWith("/sdcard/")) k = "/storage/emulated/0/" + k.removePrefix("/sdcard/")
+            return k
+        }
+
+        fun addItem(folderKey: String, name: String, isHidden: Boolean, item: MediaItemModel, dedupKey: String) {
+            if (isHidden && !showHiddenFolders) return
+            if (!seenKeys.add(canonicalizeKey(dedupKey))) return
+            val normFolder = canonicalizeKey(folderKey)
+            val key = grouped.keys.firstOrNull { canonicalizeKey(it) == normFolder } ?: folderKey
+            grouped.getOrPut(key) { mutableListOf() }.add(item)
+            folderNames[key] = name
+            hiddenFlags[key] = (hiddenFlags[key] ?: false) || isHidden
+        }
+
+        scanMediaStoreVideos(showHiddenFolders) { fp, fn, h, item, dk -> addItem(fp, fn, h, item, dk) }
+        scanMediaStoreAudio(showHiddenFolders) { fp, fn, h, item, dk -> addItem(fp, fn, h, item, dk) }
+
+        if (savedStreams.isNotEmpty()) {
+            savedStreams.forEach { entry ->
+                val parts = entry.split("|", limit = 2)
+                if (parts.size != 2 || parts[1].isBlank()) return@forEach
+                val url = parts[1]
+                val isAudio = audioExtensions.any { url.lowercase().endsWith(".$it") }
+                val item = MediaItemModel(
+                    id = "stream_${url.hashCode()}",
+                    title = parts[0].ifBlank { url.substringAfterLast('/') },
+                    uriString = url,
+                    folderName = "My Streams",
+                    folderPath = "streams://saved",
+                    isHidden = false,
+                    kind = if (isAudio) MediaKind.AUDIO else MediaKind.VIDEO,
+                    resolutionLabel = "Stream",
+                    isStream = true
+                )
+                addItem("streams://saved", "My Streams", false, item, "stream:$url")
+            }
+        }
+
+        grouped.map { (path, items) ->
+            MediaFolder(
+                path = path,
+                name = folderNames[path] ?: path.substringAfterLast('/'),
+                isHidden = hiddenFlags[path] ?: false,
+                treeUriString = null,
+                items = items.sortedBy { it.title.lowercase() }
+            )
+        }.sortedWith(compareByDescending<MediaFolder> { it.isHidden }.thenBy { it.name.lowercase() })
+    }
+
     private val videoExtensions = setOf(
         "mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "m4v", "3gp", "3gpp",
-        "ts", "mts", "m2ts", "m3u8", "mpeg", "mpg", "divx", "vob", "ogv"
+        "ts", "mts", "m2ts", "m2t", "tp", "trp", "m3u8", "mpd", "mpeg", "mpg",
+        "divx", "vob", "ogv", "asf", "rm", "rmvb", "f4v", "3g2", "mod", "tod", "mxf"
     )
     private val audioExtensions = setOf(
-        "mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "oga", "opus",
-        "wma", "amr", "mid", "weba"
+        "mp3", "m4a", "m4b", "m4p", "aac", "aac3", "adts", "ac3", "eac3", "ec3",
+        "ac4", "dts", "dtshd", "mka", "mlp", "thd", "truehd", "flac", "alac",
+        "wav", "aiff", "aif", "ape", "wv", "tta", "caf", "ogg", "oga", "spx",
+        "opus", "wma", "amr", "mid", "mp2", "mpa", "weba"
     )
 
     /**
@@ -173,7 +338,7 @@ class MediaScannerRepository(private val context: Context) {
             }
         }
 
-        grouped.map { (path, items) ->
+        val result = grouped.map { (path, items) ->
             MediaFolder(
                 path = path,
                 name = folderNames[path] ?: path.substringAfterLast('/'),
@@ -182,6 +347,8 @@ class MediaScannerRepository(private val context: Context) {
                 items = items.sortedBy { it.title.lowercase() }
             )
         }.sortedWith(compareByDescending<MediaFolder> { it.isHidden }.thenBy { it.name.lowercase() })
+        saveCachedFolders(result)
+        result
     }
 
     private fun scanMediaStoreVideos(
@@ -685,9 +852,15 @@ class MediaScannerRepository(private val context: Context) {
     }
 
     private fun classifyMimeOrExt(mime: String?, name: String): MediaKind? {
-        if (mime != null) {
-            if (mime.startsWith("video/")) return MediaKind.VIDEO
-            if (mime.startsWith("audio/")) return MediaKind.AUDIO
+        val m = mime?.lowercase()
+        if (m != null) {
+            if (m.startsWith("video/") || m == "application/x-matroska") return MediaKind.VIDEO
+            if (m.startsWith("audio/") ||
+                m.contains("ac3") || m.contains("eac3") || m.contains("ac4") ||
+                m.contains("aac") || m.contains("dolby") || m.contains("dts")
+            ) {
+                return MediaKind.AUDIO
+            }
         }
         return classifyExtension(name)
     }

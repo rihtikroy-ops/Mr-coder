@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.PrismXApp
 import com.example.data.AppUpdateChecker
+import com.example.data.MediaFileOpsRepository
 import com.example.data.UpdateCheckState
 import com.example.model.AppThemeId
 import com.example.model.CustomSlot
@@ -17,7 +18,9 @@ import com.example.model.MediaFolder
 import com.example.model.MediaItemModel
 import com.example.model.PlaybackUiState
 import com.example.model.PlayerSettings
+import com.example.model.PremiumConfig
 import com.example.player.SharedPlayerBridge
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,6 +38,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PrismXApp
     private val prefs = app.preferencesRepository
     private val scanner = app.mediaScannerRepository
+    private val fileOps = MediaFileOpsRepository(app)
+    private var scanJob: Job? = null
 
     val activeTheme: StateFlow<AppThemeId> = prefs.activeThemeFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppThemeId.FROSTY_GLASS)
@@ -63,6 +68,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val themeBgOverrides: StateFlow<Map<String, String>> = prefs.themeBgOverridesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
+    val premiumConfig: StateFlow<PremiumConfig> = prefs.premiumConfigFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PremiumConfig())
+
+    private val _isAdminUnlocked = MutableStateFlow(false)
+    val isAdminUnlocked: StateFlow<Boolean> = _isAdminUnlocked.asStateFlow()
+
     private val _updateCheckState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
     val updateCheckState: StateFlow<UpdateCheckState> = _updateCheckState.asStateFlow()
 
@@ -87,8 +98,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isPlayerScreenOpen: StateFlow<Boolean> = _isPlayerScreenOpen.asStateFlow()
 
     init {
+        // Instant 0ms cold-start hydration from disk cache so folders appear immediately!
+        viewModelScope.launch {
+            val cached = scanner.loadCachedFolders(settings.value.showHiddenFolders)
+            if (cached.isNotEmpty() && _folders.value.isEmpty()) {
+                _folders.value = applyLastOpened(cached, lastOpenedMap.value)
+            }
+        }
+
         // Re-scan library ONLY when saved folders, streams, or hidden folder toggle actually changes!
-        // (Previously toggling view mode / EQ / bass slider needlessly re-scanned the entire phone!)
         viewModelScope.launch {
             combine(
                 savedFolders,
@@ -167,22 +185,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         streams: Set<String> = savedStreams.value,
         showHidden: Boolean = settings.value.showHiddenFolders
     ) {
-        viewModelScope.launch {
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
             _isScanning.value = true
-            val scanned = scanner.scanAllFolders(treeUris, streams, showHidden)
-            val opened = lastOpenedMap.value
-            _folders.value = scanned.map { folder ->
-                val mappedItems = folder.items.map { item ->
-                    val ts = opened[item.id] ?: 0L
-                    if (ts > 0L) item.copy(lastOpenedMs = ts) else item
+            // Phase 1: ultra-fast MediaStore pass when nothing is displayed yet (~80ms)
+            if (_folders.value.isEmpty()) {
+                val quick = scanner.scanQuickFolders(streams, showHidden)
+                if (quick.isNotEmpty() && _folders.value.isEmpty()) {
+                    _folders.value = applyLastOpened(quick, lastOpenedMap.value)
                 }
-                val folderTs = maxOf(
-                    opened[folder.path] ?: 0L,
-                    mappedItems.maxOfOrNull { it.lastOpenedMs } ?: 0L
-                )
-                folder.copy(items = mappedItems, lastOpenedMs = folderTs)
             }
+            // Phase 2: full deep scan (.dot hidden folders, SD card, SAF) + updates disk cache
+            val scanned = scanner.scanAllFolders(treeUris, streams, showHidden)
+            _folders.value = applyLastOpened(scanned, lastOpenedMap.value)
             _isScanning.value = false
+        }
+    }
+
+    private fun applyLastOpened(
+        list: List<MediaFolder>,
+        opened: Map<String, Long>
+    ): List<MediaFolder> {
+        if (opened.isEmpty()) return list
+        return list.map { folder ->
+            val mappedItems = folder.items.map { item ->
+                val ts = opened[item.id] ?: 0L
+                if (ts > 0L) item.copy(lastOpenedMs = maxOf(item.lastOpenedMs, ts)) else item
+            }
+            val folderTs = maxOf(
+                folder.lastOpenedMs,
+                opened[folder.path] ?: 0L,
+                mappedItems.maxOfOrNull { it.lastOpenedMs } ?: 0L
+            )
+            folder.copy(items = mappedItems, lastOpenedMs = folderTs)
+        }
+    }
+
+    fun deleteSelection(foldersToDelete: List<MediaFolder>, itemsToDelete: List<MediaItemModel>) {
+        if (foldersToDelete.isEmpty() && itemsToDelete.isEmpty()) return
+        viewModelScope.launch {
+            val result = fileOps.deleteSelection(foldersToDelete, itemsToDelete)
+            postMessage(result.message)
+            if (result.succeeded > 0) {
+                refreshLibrary()
+            }
+        }
+    }
+
+    fun transferSelection(
+        foldersToTransfer: List<MediaFolder>,
+        itemsToTransfer: List<MediaItemModel>,
+        destDirPath: String,
+        move: Boolean
+    ) {
+        if (foldersToTransfer.isEmpty() && itemsToTransfer.isEmpty()) return
+        viewModelScope.launch {
+            val result = fileOps.transferSelection(foldersToTransfer, itemsToTransfer, destDirPath, move)
+            postMessage(result.message)
+            if (result.succeeded > 0) {
+                refreshLibrary()
+            }
+        }
+    }
+
+    fun createFolderAndTransfer(
+        folderName: String,
+        foldersToTransfer: List<MediaFolder>,
+        itemsToTransfer: List<MediaItemModel>,
+        move: Boolean
+    ) {
+        viewModelScope.launch {
+            val parent = fileOps.getDefaultParentDirectory().absolutePath
+            val created = fileOps.createNewFolder(parent, folderName)
+            if (created == null) {
+                postMessage("Could not create folder '$folderName' (enable All Files Access)")
+                return@launch
+            }
+            val result = fileOps.transferSelection(foldersToTransfer, itemsToTransfer, created.absolutePath, move)
+            postMessage(result.message)
+            if (result.succeeded > 0) {
+                refreshLibrary()
+            }
         }
     }
 
@@ -286,9 +369,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             postMessage("Theme 10 is Coming Soon!")
             return
         }
+        if (!premiumConfig.value.isThemeAllowed(themeId)) {
+            postMessage("${themeId.title} is disabled in Premium Features Admin Panel")
+            return
+        }
         viewModelScope.launch {
             prefs.setActiveTheme(themeId)
             postMessage("${themeId.title} applied across the entire app")
+        }
+    }
+
+    fun unlockAdmin() {
+        _isAdminUnlocked.value = true
+    }
+
+    fun lockAdmin() {
+        _isAdminUnlocked.value = false
+    }
+
+    fun updatePremiumConfig(transform: (PremiumConfig) -> PremiumConfig) {
+        viewModelScope.launch {
+            prefs.updatePremiumConfig(transform)
         }
     }
 
@@ -364,7 +465,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(transform: (PlayerSettings) -> PlayerSettings) {
         viewModelScope.launch {
             prefs.updateSettings(transform)
-            SharedPlayerBridge.applySettings(settings.value)
         }
     }
 

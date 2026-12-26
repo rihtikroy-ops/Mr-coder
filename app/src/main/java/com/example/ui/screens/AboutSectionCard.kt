@@ -186,16 +186,15 @@ fun AboutSectionCard(
             AboutInfoRow(
                 icon = Icons.Rounded.Public,
                 label = "GitHub Repository",
-                value = if (repoUrl.isNotBlank()) repoUrl else "Not linked yet — add owner/repo in Check Updates above",
-                trailingIcon = if (repoUrl.isNotBlank()) Icons.Rounded.OpenInNew else null,
-                onClick = if (repoUrl.isNotBlank()) {
-                    {
-                        launchSafe(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl)),
-                            "Could not open GitHub repository link."
-                        )
-                    }
-                } else null,
+                value = if (repoUrl.isNotBlank()) repoUrl else "https://github.com/rihtikroy-ops/Mr-player-2.0",
+                trailingIcon = Icons.Rounded.OpenInNew,
+                onClick = {
+                    val target = if (repoUrl.isNotBlank()) repoUrl else "https://github.com/rihtikroy-ops/Mr-player-2.0"
+                    launchSafe(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(target)),
+                        "Could not open GitHub repository link."
+                    )
+                },
                 testTag = "about_github_row"
             )
 
@@ -211,28 +210,28 @@ fun AboutSectionCard(
             AboutInfoRow(
                 icon = Icons.Rounded.Code,
                 label = "Programming Language",
-                value = "Kotlin (Android SDK)",
+                value = "Kotlin (Android SDK • Gradle Kotlin DSL • Version Catalog TOML)",
                 onClick = null,
                 testTag = "about_language_row"
             )
             AboutInfoRow(
                 icon = Icons.Rounded.Info,
                 label = "UI & Architecture",
-                value = "Jetpack Compose • Material Design 3 • MVVM • Coroutines & StateFlow",
+                value = "Jetpack Compose • Material Design 3 • MVVM • Coroutines & StateFlow • GPU Canvas Shaders",
                 onClick = null,
                 testTag = "about_ui_row"
             )
             AboutInfoRow(
                 icon = Icons.Rounded.PlayCircle,
-                label = "Media, Storage & Cache",
-                value = "Media3 ExoPlayer • DataStore • MediaStore & SAF • Coil Thumbnail LruCache",
+                label = "Media, Codecs & Storage",
+                value = "Media3 ExoPlayer 1.5 • FFmpeg Audio Decoder (AC3 / E-AC3 / AC-4 / AAC3 / DTS / TrueHD) • DataStore • MediaStore & SAF • Coil LruCache • JSON Cold-Start Cache",
                 onClick = null,
                 testTag = "about_engine_row"
             )
             AboutInfoRow(
                 icon = Icons.Rounded.AutoAwesome,
-                label = "Development",
-                value = "AI-Assisted Android Engineering",
+                label = "Security & Sensors",
+                value = "AndroidX BiometricPrompt (Fingerprint) • SHA-256 Admin & Vault Hashing • Accelerometer/Gravity Sensor Parallax & Physics Engine",
                 onClick = null,
                 testTag = "about_ai_row"
             )
@@ -242,7 +241,7 @@ fun AboutSectionCard(
             // Expandable Features Overview
             ExpandableAboutHeader(
                 icon = Icons.Rounded.AutoAwesome,
-                title = "All Features in Mr Player 2.0",
+                title = "All Features, Themes & Buttons in Mr Player 2.0",
                 expanded = showFeatures,
                 onClick = { showFeatures = !showFeatures },
                 testTag = "about_features_toggle"
@@ -253,14 +252,15 @@ fun AboutSectionCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val features = listOf(
-                        "Auto-scans phone videos & music in the background on launch, including .dot hidden folders (.secret, .nomedia) via MediaStore & SAF.",
-                        "Separate Folder & File View Modes: List, Compact List, 2-Column Grid, and 3-Column Grid.",
-                        "Customizable Info Fields: toggle File Size (MB/GB), File Count, Extensions/Types, Created Date, NEW badge (48h), Last Opened time, and full Storage Path.",
-                        "Fast cached video frame & embedded music album-art thumbnails.",
-                        "10 Live Themes Studio: Flat Color Pro, Neon Glow, Frosty Freeze, Fully Animated, transparent Liquid Glass, Lava Hot, Custom Studio, Ambient Beat Sync, Sunset Tropical, and Coming Soon slot.",
-                        "Auto-Rotate by Video Orientation: matches landscape/portrait videos even when phone Auto-Rotate is turned OFF.",
-                        "HDR Audio Engine: Equalizer presets, Bass Boost, Loudness Enhancer, Background Playback, and Floating PiP window.",
-                        "Network Stream URL playback (HLS .m3u8, MP4, MKV, MP3) plus built-in Check Updates APK downloader."
+                        "Fast 2-Phase Library Engine: Instant cold-start JSON cache (<15ms) followed by Phase-1 MediaStore scan and Phase-2 deep .dot hidden folder scan (.secret, .nomedia, SD cards & SAF).",
+                        "Multi-Select File Manager: Long-hold any folder/file (with haptic feedback) or tap Checklist icon to reveal floating Copy, Move (with inline New Folder), and Delete bar.",
+                        "Universal Audio & Video Codec Engine: Hardware 4K video decoding paired with bundled Jellyfin Media3 FFmpeg audio decoder for AC3, E-AC3 (Dolby Digital Plus / Atmos core), AC-4, AAC/HE-AAC/AAC3, ADTS, DTS, DTS-HD, TrueHD, WMA, ALAC, FLAC, and Opus with codec/channel track badges.",
+                        "Separate Folder & File View Modes (List, Compact List, 2-Grid, 3-Grid) plus customizable metadata toggles (Size, Count, Types, Created Date, 48h NEW badge, Last Opened, full Path).",
+                        "14 Live HDR Themes Studio: Flat Color Pro, Neon Glow, Frosty Freeze, Custom Studio, Ambient Music Beat Sync, Sunset Tropical + 8 PRO Themes (Fully Animated, Liquid Glass, Lava Hot, Live Thunderstorm UI, Magnetic Ferrofluid, Mercury Liquid Metal, Phoenix Ember Ash, Living Moss Raindrop) — all with per-theme custom wallpaper overrides.",
+                        "Premium Features Admin Panel: Protected by Admin credentials and Android Fingerprint (BiometricPrompt) so only the owner can enable/disable any PRO theme or feature and tune live intensity sliders.",
+                        "PRO Interactive & Physics Tools: Gyroscope Parallax Depth (#25), Tactile Gravity Folder Pile (#26), X-Ray Folder Peek (#28), Color-Bleed Edge Lighting (#29), Elastic Scroll Squish (#30), and Two-Finger Pinch-to-Morph Layout (#32).",
+                        "PRO Playback & Security Tools: One-tap Boost Clarity HDR (#39), Smart Volume Overload Slider 0–300% using LoudnessEnhancer (#40), Biometric Stealth Vault with real & Decoy PIN (#49), Gesture Macro Studio (#59), and Time-Line Calendar Wall (#60).",
+                        "Core Player Controls: Auto-Rotate by Video Orientation (overrides phone Auto-Rotate OFF), Background Play Service, Auto Floating PiP, Seek Watermark Delta, Brightness/Volume swipes, Speed (0.25x–4.0x), A-B Loop, Sleep Timer, 5-Band EQ & Bass Boost, Stream URLs, and GitHub APK Update Checker."
                     )
                     features.forEach { line ->
                         BulletLine(text = line)
@@ -284,12 +284,12 @@ fun AboutSectionCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val steps = listOf(
-                        "Library: Grant media permission once. Switch between Folders, Videos, Music, and Streams tabs. Tap the Eye icon to show/hide .dot folders.",
-                        "Add Extra Folder / Stream: Tap the + button at top-right to open any file, pick a protected hidden folder via SAF, or play a live stream URL.",
-                        "View Mode & Info Fields: Tap the Grid/List icon to change layout for folders/files separately. Tap the Tune icon to toggle size, count, date, NEW tag, last opened, and full path.",
-                        "Video Player Controls: Swipe horizontally to seek with exact watermark delta, swipe left side for brightness, right side for volume, double-tap edges to skip, and tap Rotate to override orientation manually.",
-                        "Themes Studio: Open the Themes tab to switch instantly between all 10 live themes. Use Flat Editor or Custom Studio to tweak colors, gradients, and custom slot images.",
-                        "Settings & Updates: Enable/disable Background Play, Auto PiP, Auto-Rotate by Video, Equalizer/Bass Boost, and use Check Updates to download the latest APK release directly to Downloads."
+                        "Library & Hidden Folders: Grant Media & All Files Access once so .dot folders and AC3/EAC3/AAC3 files appear automatically. Use View Mode & Tune icons to customize layout and visible metadata.",
+                        "Copy / Move / Delete: Long-hold any folder or file (or tap the Select Checklist button) to activate the bottom Copy / Move / Delete action bar.",
+                        "Quick Tools (+ Menu): Tap + at top-right to open files (including AC3/EAC3/AAC3), add SAF folders, play live streams, or launch X-Ray Peek, Calendar Wall, Gravity Folder Pile, and Stealth Vault.",
+                        "Pinch-to-Morph Layout: Use two fingers inside the Library to smoothly switch between List, 2-Column Grid, and 3-Column Grid.",
+                        "Video Player Controls: Double-tap left/right or long-press (customizable in Gesture Macro Studio), swipe horizontally for watermark seek, swipe left/right sides for brightness/volume, tap Clarity for HDR boost, or Vol+ for 0–300% Overload Boost.",
+                        "Themes & Premium Admin: Open Settings → Themes Studio to switch live themes & custom wallpapers. Open Settings → Premium Features and verify with Admin credentials or Fingerprint to enable/disable PRO themes, adjust parallax/edge glow/overload sliders, configure Vault PINs, and customize Gesture Macros."
                     )
                     steps.forEachIndexed { idx, step ->
                         BulletLine(text = "${idx + 1}. $step")

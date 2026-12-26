@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -24,11 +27,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -75,6 +80,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -89,6 +95,11 @@ import com.example.model.MediaKind
 import com.example.model.OpenSourceStreams
 import com.example.model.PlaybackUiState
 import com.example.model.PlayerSettings
+import com.example.model.PremiumConfig
+import com.example.model.PremiumFeatureId
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SportsEsports
 import com.example.ui.components.FolderTransitionOverlay
 import com.example.ui.components.LocalPrismAnimPhase
 import com.example.ui.components.MediaThumbnail
@@ -98,6 +109,7 @@ import com.example.ui.components.PrismSurfaceCard
 import com.example.ui.components.PrismText
 import com.example.ui.theme.LocalPrismTheme
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 private enum class LibraryTab(val label: String) {
@@ -129,6 +141,13 @@ fun LibraryScreen(
     onNavigateThemes: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
+    onDeleteSelection: (List<MediaFolder>, List<MediaItemModel>) -> Unit = { _, _ -> },
+    onTransferSelection: (List<MediaFolder>, List<MediaItemModel>, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onCreateFolderAndTransfer: (String, List<MediaFolder>, List<MediaItemModel>, Boolean) -> Unit = { _, _, _, _ -> },
+    premiumConfig: PremiumConfig = PremiumConfig(),
+    onOpenCalendarWall: () -> Unit = {},
+    onOpenGravityPile: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val theme = LocalPrismTheme.current
@@ -145,6 +164,41 @@ fun LibraryScreen(
     var showAddMenu by remember { mutableStateOf(false) }
     var showViewModeSheet by remember { mutableStateOf(false) }
     var showDisplayFieldsSheet by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedItemIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showDestDialog by remember { mutableStateOf(false) }
+    var destDialogIsMove by remember { mutableStateOf(false) }
+    var xrayFolder by remember { mutableStateOf<MediaFolder?>(null) }
+
+    val clearSelection: () -> Unit = {
+        selectionMode = false
+        selectedFolderPaths = emptySet()
+        selectedItemIds = emptySet()
+    }
+
+    val toggleFolderSelection: (MediaFolder) -> Unit = { folder ->
+        selectionMode = true
+        selectedFolderPaths = if (folder.path in selectedFolderPaths) {
+            selectedFolderPaths - folder.path
+        } else {
+            selectedFolderPaths + folder.path
+        }
+        if (selectedFolderPaths.isEmpty() && selectedItemIds.isEmpty()) selectionMode = false
+    }
+
+    val toggleItemSelection: (MediaItemModel) -> Unit = { item ->
+        if (!item.isStream) {
+            selectionMode = true
+            selectedItemIds = if (item.id in selectedItemIds) {
+                selectedItemIds - item.id
+            } else {
+                selectedItemIds + item.id
+            }
+            if (selectedFolderPaths.isEmpty() && selectedItemIds.isEmpty()) selectionMode = false
+        }
+    }
 
     val triggerFolderOpen: (MediaFolder) -> Unit = { folder ->
         onFolderOpened(folder)
@@ -165,14 +219,25 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(onSingleFilePicked) }
 
-    BackHandler(enabled = openFolder != null) {
+    BackHandler(enabled = selectionMode) {
+        clearSelection()
+    }
+
+    BackHandler(enabled = !selectionMode && openFolder != null) {
         openFolder = null
     }
 
-    val allItems = remember(folders) { folders.flatMap { it.items } }
-    val filteredFolders = remember(folders, searchQuery) {
-        if (searchQuery.isBlank()) folders
-        else folders.filter {
+    val publicFolders = remember(folders, premiumConfig.vaultLockedFolderPaths, premiumConfig.enabledFeatures) {
+        if (premiumConfig.isEnabled(PremiumFeatureId.BIOMETRIC_STEALTH_VAULT) &&
+            premiumConfig.vaultLockedFolderPaths.isNotEmpty()
+        ) {
+            folders.filter { it.path !in premiumConfig.vaultLockedFolderPaths }
+        } else folders
+    }
+    val allItems = remember(publicFolders) { publicFolders.flatMap { it.items } }
+    val filteredFolders = remember(publicFolders, searchQuery) {
+        if (searchQuery.isBlank()) publicFolders
+        else publicFolders.filter {
             it.name.contains(searchQuery, ignoreCase = true) ||
                 it.items.any { m -> m.title.contains(searchQuery, ignoreCase = true) }
         }
@@ -189,20 +254,77 @@ fun LibraryScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(premiumConfig.enabledFeatures, settings.folderViewMode, settings.fileViewMode, activeTab, openFolder) {
+                val pinchEnabled = premiumConfig.isEnabled(PremiumFeatureId.PINCH_TO_MORPH)
+                var prevSpread = 0f
+                var pinchHandled = false
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val ch = event.changes.firstOrNull()
-                        if (ch != null && ch.pressed) {
-                            lastTapInBox = ch.position
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size == 1) {
+                            lastTapInBox = pressed[0].position
+                            prevSpread = 0f
+                            pinchHandled = false
+                        } else if (pinchEnabled && pressed.size >= 2) {
+                            val d = hypot(
+                                pressed[0].position.x - pressed[1].position.x,
+                                pressed[0].position.y - pressed[1].position.y
+                            )
+                            if (prevSpread > 20f && !pinchHandled) {
+                                val ratio = d / prevSpread
+                                if (ratio > 1.28f || ratio < 0.78f) {
+                                    pinchHandled = true
+                                    val cycle = listOf(LibraryViewMode.LIST, LibraryViewMode.GRID_2, LibraryViewMode.GRID_3)
+                                    val isFolders = openFolder == null && activeTab == LibraryTab.FOLDERS
+                                    val cur = if (isFolders) settings.folderViewMode else settings.fileViewMode
+                                    val idx = cycle.indexOf(cur).coerceAtLeast(0)
+                                    val nextIdx = if (ratio > 1f) (idx + 1).coerceAtMost(cycle.lastIndex) else (idx - 1).coerceAtLeast(0)
+                                    val nextMode = cycle[nextIdx]
+                                    if (nextMode != cur) {
+                                        onUpdateSettings {
+                                            if (isFolders) it.copy(folderViewMode = nextMode)
+                                            else it.copy(fileViewMode = nextMode)
+                                        }
+                                    }
+                                }
+                            } else if (prevSpread == 0f) {
+                                prevSpread = d
+                            }
+                        } else {
+                            prevSpread = 0f
+                            pinchHandled = false
                         }
                     }
                 }
             }
     ) {
+        val listState = rememberLazyListState()
+        val elasticEnabled = premiumConfig.isEnabled(PremiumFeatureId.ELASTIC_SCROLL_SQUISH)
+        val scrollScaleY by animateFloatAsState(
+            targetValue = if (elasticEnabled && listState.isScrollInProgress) 1.018f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "elasticScrollY"
+        )
+        val scrollScaleX by animateFloatAsState(
+            targetValue = if (elasticEnabled && listState.isScrollInProgress) 0.992f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "elasticScrollX"
+        )
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scrollScaleX
+                    scaleY = scrollScaleY
+                },
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -312,7 +434,17 @@ fun LibraryScreen(
                                     leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = theme.primary) },
                                     onClick = {
                                         showAddMenu = false
-                                        mediaFilePicker.launch(arrayOf("video/*", "audio/*"))
+                                        mediaFilePicker.launch(
+                                            arrayOf(
+                                                "video/*",
+                                                "audio/*",
+                                                "audio/ac3",
+                                                "audio/eac3",
+                                                "audio/aac",
+                                                "audio/x-aac",
+                                                "application/octet-stream"
+                                            )
+                                        )
                                     }
                                 )
                                 DropdownMenuItem(
@@ -331,6 +463,46 @@ fun LibraryScreen(
                                         showStreamDialog = true
                                     }
                                 )
+                                if (premiumConfig.isEnabled(PremiumFeatureId.XRAY_HOVER_PREVIEW) && filteredFolders.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("X-Ray Peek Top Folder", color = theme.textPrimary) },
+                                        leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null, tint = theme.primary) },
+                                        onClick = {
+                                            showAddMenu = false
+                                            xrayFolder = openFolder ?: filteredFolders.firstOrNull()
+                                        }
+                                    )
+                                }
+                                if (premiumConfig.isEnabled(PremiumFeatureId.TIMELINE_CALENDAR_WALL)) {
+                                    DropdownMenuItem(
+                                        text = { Text("Time-Line Calendar Wall", color = theme.textPrimary) },
+                                        leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = theme.primary) },
+                                        onClick = {
+                                            showAddMenu = false
+                                            onOpenCalendarWall()
+                                        }
+                                    )
+                                }
+                                if (premiumConfig.isEnabled(PremiumFeatureId.GRAVITY_FOLDER_PILE)) {
+                                    DropdownMenuItem(
+                                        text = { Text("Gravity Folder Pile", color = theme.textPrimary) },
+                                        leadingIcon = { Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = theme.primary) },
+                                        onClick = {
+                                            showAddMenu = false
+                                            onOpenGravityPile()
+                                        }
+                                    )
+                                }
+                                if (premiumConfig.isEnabled(PremiumFeatureId.BIOMETRIC_STEALTH_VAULT)) {
+                                    DropdownMenuItem(
+                                        text = { Text("Biometric Stealth Vault", color = theme.textPrimary) },
+                                        leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null, tint = theme.primary) },
+                                        onClick = {
+                                            showAddMenu = false
+                                            onOpenVault()
+                                        }
+                                    )
+                                }
                             }
                         }
 
@@ -427,6 +599,18 @@ fun LibraryScreen(
                         Spacer(Modifier.weight(1f))
 
                         IconButton(
+                            onClick = {
+                                if (selectionMode) clearSelection() else selectionMode = true
+                            },
+                            modifier = Modifier.testTag("library_select_mode_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Checklist,
+                                contentDescription = "Select folders or files",
+                                tint = if (selectionMode) theme.primary else theme.textPrimary
+                            )
+                        }
+                        IconButton(
                             onClick = { showViewModeSheet = true },
                             modifier = Modifier.testTag("library_view_mode_btn")
                         ) {
@@ -507,7 +691,10 @@ fun LibraryScreen(
                             val selected = activeTab == tab
                             FilterChip(
                                 selected = selected,
-                                onClick = { activeTab = tab },
+                                onClick = {
+                                    activeTab = tab
+                                    clearSelection()
+                                },
                                 label = {
                                     Text(
                                         text = when (tab) {
@@ -634,7 +821,13 @@ fun LibraryScreen(
                                     item = item,
                                     display = display,
                                     compactGrid = cols >= 3,
-                                    onClick = { onPlayMedia(currentFolder.items, realIdx) },
+                                    selectionMode = selectionMode,
+                                    isSelected = item.id in selectedItemIds,
+                                    onClick = {
+                                        if (selectionMode) toggleItemSelection(item)
+                                        else onPlayMedia(currentFolder.items, realIdx)
+                                    },
+                                    onLongClick = { toggleItemSelection(item) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -649,7 +842,13 @@ fun LibraryScreen(
                             item = item,
                             display = display,
                             compact = fileMode == LibraryViewMode.COMPACT_LIST,
-                            onClick = { onPlayMedia(currentFolder.items, idx) }
+                            selectionMode = selectionMode,
+                            isSelected = item.id in selectedItemIds,
+                            onClick = {
+                                if (selectionMode) toggleItemSelection(item)
+                                else onPlayMedia(currentFolder.items, idx)
+                            },
+                            onLongClick = { toggleItemSelection(item) }
                         )
                     }
                 }
@@ -674,7 +873,13 @@ fun LibraryScreen(
                                             folder = folder,
                                             display = display,
                                             compactGrid = cols >= 3,
-                                            onClick = { triggerFolderOpen(folder) },
+                                            selectionMode = selectionMode,
+                                            isSelected = folder.path in selectedFolderPaths,
+                                            onClick = {
+                                                if (selectionMode) toggleFolderSelection(folder)
+                                                else triggerFolderOpen(folder)
+                                            },
+                                            onLongClick = { toggleFolderSelection(folder) },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -689,7 +894,13 @@ fun LibraryScreen(
                                     folder = folder,
                                     display = display,
                                     compact = folderMode == LibraryViewMode.COMPACT_LIST,
-                                    onClick = { triggerFolderOpen(folder) },
+                                    selectionMode = selectionMode,
+                                    isSelected = folder.path in selectedFolderPaths,
+                                    onClick = {
+                                        if (selectionMode) toggleFolderSelection(folder)
+                                        else triggerFolderOpen(folder)
+                                    },
+                                    onLongClick = { toggleFolderSelection(folder) },
                                     onRemove = folder.treeUriString?.let { uri -> { onRemoveFolder(uri) } }
                                 )
                             }
@@ -815,7 +1026,13 @@ fun LibraryScreen(
                                             item = item,
                                             display = display,
                                             compactGrid = cols >= 3,
-                                            onClick = { onPlayMedia(videoItems, realIdx) },
+                                            selectionMode = selectionMode,
+                                            isSelected = item.id in selectedItemIds,
+                                            onClick = {
+                                                if (selectionMode) toggleItemSelection(item)
+                                                else onPlayMedia(videoItems, realIdx)
+                                            },
+                                            onLongClick = { toggleItemSelection(item) },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -830,7 +1047,13 @@ fun LibraryScreen(
                                     item = item,
                                     display = display,
                                     compact = fileMode == LibraryViewMode.COMPACT_LIST,
-                                    onClick = { onPlayMedia(videoItems, idx) }
+                                    selectionMode = selectionMode,
+                                    isSelected = item.id in selectedItemIds,
+                                    onClick = {
+                                        if (selectionMode) toggleItemSelection(item)
+                                        else onPlayMedia(videoItems, idx)
+                                    },
+                                    onLongClick = { toggleItemSelection(item) }
                                 )
                             }
                         }
@@ -855,7 +1078,13 @@ fun LibraryScreen(
                                             item = item,
                                             display = display,
                                             compactGrid = cols >= 3,
-                                            onClick = { onPlayMedia(audioItems, realIdx) },
+                                            selectionMode = selectionMode,
+                                            isSelected = item.id in selectedItemIds,
+                                            onClick = {
+                                                if (selectionMode) toggleItemSelection(item)
+                                                else onPlayMedia(audioItems, realIdx)
+                                            },
+                                            onLongClick = { toggleItemSelection(item) },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -870,7 +1099,13 @@ fun LibraryScreen(
                                     item = item,
                                     display = display,
                                     compact = fileMode == LibraryViewMode.COMPACT_LIST,
-                                    onClick = { onPlayMedia(audioItems, idx) }
+                                    selectionMode = selectionMode,
+                                    isSelected = item.id in selectedItemIds,
+                                    onClick = {
+                                        if (selectionMode) toggleItemSelection(item)
+                                        else onPlayMedia(audioItems, idx)
+                                    },
+                                    onLongClick = { toggleItemSelection(item) }
                                 )
                             }
                         }
@@ -923,7 +1158,7 @@ fun LibraryScreen(
         }
 
         val activeItem = playbackState.currentItem
-        if (activeItem != null) {
+        if (activeItem != null && !selectionMode) {
             MiniPlayerDock(
                 item = activeItem,
                 state = playbackState,
@@ -935,6 +1170,50 @@ fun LibraryScreen(
                     .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
             )
         }
+
+        val currentFolderSnap = openFolder?.let { sel -> folders.firstOrNull { it.path == sel.path } ?: sel }
+        val selectableFolders = if (currentFolderSnap == null && activeTab == LibraryTab.FOLDERS) filteredFolders else emptyList()
+        val selectableItems = when {
+            currentFolderSnap != null -> currentFolderSnap.items
+            activeTab == LibraryTab.VIDEOS -> videoItems
+            activeTab == LibraryTab.MUSIC -> audioItems
+            else -> emptyList()
+        }
+        val selectedCount = selectedFolderPaths.size + selectedItemIds.size
+        val totalSelectable = selectableFolders.size + selectableItems.size
+        val allSelected = totalSelectable > 0 && selectedCount >= totalSelectable
+
+        SelectionActionBar(
+            visible = selectionMode,
+            selectedCount = selectedCount,
+            allSelected = allSelected,
+            onSelectAllToggle = {
+                if (allSelected) {
+                    selectedFolderPaths = emptySet()
+                    selectedItemIds = emptySet()
+                } else {
+                    if (selectableFolders.isNotEmpty()) {
+                        selectedFolderPaths = selectableFolders.map { it.path }.toSet()
+                    }
+                    if (selectableItems.isNotEmpty()) {
+                        selectedItemIds = selectableItems.filterNot { it.isStream }.map { it.id }.toSet()
+                    }
+                }
+            },
+            onCopy = {
+                destDialogIsMove = false
+                showDestDialog = true
+            },
+            onMove = {
+                destDialogIsMove = true
+                showDestDialog = true
+            },
+            onDelete = { showDeleteDialog = true },
+            onClear = clearSelection,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+        )
 
         val activeTransition = pendingTransitionFolder
         if (activeTransition != null) {
@@ -951,6 +1230,41 @@ fun LibraryScreen(
         }
     }
 
+    if (showDeleteDialog) {
+        val selFolders = folders.filter { it.path in selectedFolderPaths }
+        val selItems = allItems.filter { it.id in selectedItemIds }
+        DeleteConfirmDialog(
+            selectedCount = selFolders.size + selItems.size,
+            folderCount = selFolders.size,
+            onConfirm = {
+                showDeleteDialog = false
+                onDeleteSelection(selFolders, selItems)
+                clearSelection()
+            },
+            onDismiss = { showDeleteDialog = false }
+        )
+    }
+
+    if (showDestDialog) {
+        val selFolders = folders.filter { it.path in selectedFolderPaths }
+        val selItems = allItems.filter { it.id in selectedItemIds }
+        DestinationFolderDialog(
+            isMove = destDialogIsMove,
+            folders = folders,
+            onSelectPath = { destPath ->
+                showDestDialog = false
+                onTransferSelection(selFolders, selItems, destPath, destDialogIsMove)
+                clearSelection()
+            },
+            onCreateAndSelect = { folderName ->
+                showDestDialog = false
+                onCreateFolderAndTransfer(folderName, selFolders, selItems, destDialogIsMove)
+                clearSelection()
+            },
+            onDismiss = { showDestDialog = false }
+        )
+    }
+
     if (showStreamDialog) {
         StreamUrlDialog(
             onDismiss = { showStreamDialog = false },
@@ -958,6 +1272,18 @@ fun LibraryScreen(
                 showStreamDialog = false
                 onAddAndPlayStream(title, url)
             }
+        )
+    }
+
+    xrayFolder?.let { target ->
+        FolderXRayPreviewDialog(
+            folder = target,
+            onPlayItem = onPlayMedia,
+            onOpenFolder = {
+                onFolderOpened(target)
+                openFolder = target
+            },
+            onDismiss = { xrayFolder = null }
         )
     }
 

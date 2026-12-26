@@ -4,9 +4,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,9 +59,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -203,15 +207,19 @@ internal fun DrawScope.drawAnimatedAuroraBorder(
  * inside scrolling lists — pure hardware-composited gradient sheen, crisp specular top rim,
  * caustic lower bounce, and theme-native luminous borders running at locked 60/120fps.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PrismSurfaceCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    isSelected: Boolean = false,
     isHeaderOrFooter: Boolean = false,
     isFooter: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val theme = LocalPrismTheme.current
+    val haptic = LocalHapticFeedback.current
     val shape = RoundedCornerShape(theme.cornerRadius)
     val isGlassLike = theme.glassEnabled || theme.liquidEnabled
     val bgBase = when {
@@ -254,6 +262,21 @@ fun PrismSurfaceCard(
             // Pitch-black obsidian card for maximum HDR neon light contrast
             theme.id == AppThemeId.NEON_GLOW -> Brush.linearGradient(
                 listOf(Color(0xDC03050C), Color(0xE002040A), Color(0xDA08020E))
+            )
+            theme.id == AppThemeId.THUNDERSTORM -> Brush.linearGradient(
+                listOf(Color(0x9A0D203B), Color(0x7A071426), Color(0x920E2845))
+            )
+            theme.id == AppThemeId.FERROFLUID -> Brush.linearGradient(
+                listOf(Color(0xD80E131C), Color(0xE405070B), Color(0xD6121A26))
+            )
+            theme.id == AppThemeId.MERCURY_METAL -> Brush.linearGradient(
+                listOf(Color(0x7838465A), Color(0x4E1B222E), Color(0x6E324054))
+            )
+            theme.id == AppThemeId.PHOENIX_EMBER -> Brush.linearGradient(
+                listOf(Color(0xDC220904), Color(0xE8120402), Color(0xDC290B05))
+            )
+            theme.id == AppThemeId.LIVING_MOSS -> Brush.linearGradient(
+                listOf(Color(0x40124028), Color(0x2E092618), Color(0x3C144D31))
             )
             else -> Brush.verticalGradient(listOf(bgBase, bgBase.copy(alpha = 0.88f)))
         }
@@ -324,15 +347,27 @@ fun PrismSurfaceCard(
         ),
         label = "card_sy"
     )
-    val baseClick = if (onClick != null) {
-        Modifier.clickable(
+    val baseClick = when {
+        onLongClick != null -> Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = { onClick?.invoke() },
+            onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongClick()
+            }
+        )
+        onClick != null -> Modifier.clickable(
             interactionSource = interactionSource,
             indication = null,
             onClick = onClick
         )
-    } else Modifier
+        else -> Modifier
+    }
 
     val animPhaseState = LocalPrismAnimPhase.current
+    val tiltHolder = LocalDeviceTilt.current
+    val parallaxAmt = LocalParallaxIntensity.current
 
     // Crisp floating shadow + subtle optical chromatic rim bounce outside glass (NO matte fog!)
     val glassDepthMod = if (theme.liquidEnabled) {
@@ -340,6 +375,13 @@ fun PrismSurfaceCard(
             .graphicsLayer {
                 scaleX = squishX
                 scaleY = squishY
+                if (parallaxAmt > 0.01f && !isHeaderOrFooter) {
+                    val t = tiltHolder.tilt.value
+                    rotationY = (t.x * -5.5f * parallaxAmt).coerceIn(-6f, 6f)
+                    rotationX = (t.y * 4.5f * parallaxAmt).coerceIn(-5f, 5f)
+                    translationX = t.x * -10f * parallaxAmt
+                    cameraDistance = 12f * density
+                }
             }
             .drawBehind {
                 val r = theme.cornerRadius.toPx()
@@ -380,6 +422,13 @@ fun PrismSurfaceCard(
         Modifier.graphicsLayer {
             scaleX = squishX
             scaleY = squishY
+            if (parallaxAmt > 0.01f && !isHeaderOrFooter) {
+                val t = tiltHolder.tilt.value
+                rotationY = (t.x * -5.5f * parallaxAmt).coerceIn(-6f, 6f)
+                rotationX = (t.y * 4.5f * parallaxAmt).coerceIn(-5f, 5f)
+                translationX = t.x * -10f * parallaxAmt
+                cameraDistance = 12f * density
+            }
         }
     }
 
@@ -444,6 +493,15 @@ fun PrismSurfaceCard(
                             pressed = isPressed
                         )
                     }
+                }
+                if (isSelected) {
+                    drawRect(color = theme.primary.copy(alpha = 0.20f))
+                    val r = theme.cornerRadius.toPx()
+                    drawRoundRect(
+                        color = theme.primary,
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = 3.2.dp.toPx())
+                    )
                 }
                 if (isPressed && !theme.liquidEnabled && !theme.lavaEnabled && theme.id != AppThemeId.ANIMATED_UI && theme.id != AppThemeId.NEON_GLOW) {
                     drawRect(color = theme.primary.copy(alpha = 0.14f))

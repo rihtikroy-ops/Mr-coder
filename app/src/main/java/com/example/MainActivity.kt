@@ -10,13 +10,13 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.util.Rational
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -84,14 +84,22 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppThemeId
 import com.example.model.MediaKind
+import com.example.model.PremiumFeatureId
 import com.example.player.SharedPlayerBridge
 import com.example.ui.MainViewModel
+import com.example.ui.components.ColorBleedEdgeOverlay
+import com.example.ui.components.DeviceTiltProvider
 import com.example.ui.components.LocalPrismAnimPhase
 import com.example.ui.components.PrismBackdrop
+import com.example.ui.screens.BiometricVaultScreen
+import com.example.ui.screens.GestureMacroStudioScreen
+import com.example.ui.screens.GravityFolderPileScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlayerScreen
+import com.example.ui.screens.PremiumFeaturesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ThemesScreen
+import com.example.ui.screens.TimelineCalendarWallScreen
 import com.example.ui.theme.LocalPrismTheme
 import com.example.ui.theme.PrismXTheme
 import kotlin.math.cos
@@ -106,7 +114,11 @@ private enum class AppTab(
     SETTINGS("Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
 }
 
-class MainActivity : ComponentActivity() {
+private enum class OverlayPage {
+    NONE, THEMES, PREMIUM, VAULT, MACROS, CALENDAR, GRAVITY
+}
+
+class MainActivity : FragmentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
     private val isInPipState = mutableStateOf(false)
@@ -199,8 +211,6 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 if (!hasMediaPermission(this@MainActivity)) {
                     requestMediaPermissions()
-                } else {
-                    viewModel.refreshLibrary()
                 }
             }
 
@@ -220,11 +230,17 @@ class MainActivity : ComponentActivity() {
                 ambientPulse = ambientPulse,
                 themeBgOverrides = themeBgOverrides
             ) {
+                val premiumConfig by viewModel.premiumConfig.collectAsStateWithLifecycle()
+                val isAdminUnlocked by viewModel.isAdminUnlocked.collectAsStateWithLifecycle()
                 var currentTab by remember { mutableStateOf(AppTab.LIBRARY) }
-                var isThemesOpen by remember { mutableStateOf(false) }
+                var overlayPage by remember { mutableStateOf(OverlayPage.NONE) }
 
-                BackHandler(enabled = isThemesOpen && !isPlayerOpen) {
-                    isThemesOpen = false
+                BackHandler(enabled = overlayPage != OverlayPage.NONE && !isPlayerOpen) {
+                    overlayPage = when (overlayPage) {
+                        OverlayPage.VAULT, OverlayPage.MACROS, OverlayPage.CALENDAR, OverlayPage.GRAVITY ->
+                            if (isAdminUnlocked) OverlayPage.PREMIUM else OverlayPage.NONE
+                        else -> OverlayPage.NONE
+                    }
                 }
 
                 val isLightSystemBars = !isPlayerOpen && activeTheme == AppThemeId.LIQUID_GLASS
@@ -235,121 +251,202 @@ class MainActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = isLightSystemBars
                 }
 
-                if (isPlayerOpen && playbackState.currentItem != null) {
-                    PlayerScreen(
-                        playbackState = playbackState,
-                        settings = settings,
-                        isInPipMode = isInPip,
-                        ambientPulse = ambientPulse,
-                        onBack = { viewModel.setPlayerScreenOpen(false) },
-                        onEnterPip = { enterFloatingPip() },
-                        onUpdateSettings = viewModel::updateSettings
-                    )
-                } else {
-                    PrismBackdrop {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val isWide = maxWidth >= 600.dp
+                DeviceTiltProvider(
+                    enabled = premiumConfig.isEnabled(PremiumFeatureId.GYRO_PARALLAX) ||
+                        overlayPage == OverlayPage.GRAVITY,
+                    intensity = premiumConfig.parallaxIntensity
+                ) {
+                    if (isPlayerOpen && playbackState.currentItem != null) {
+                        PlayerScreen(
+                            playbackState = playbackState,
+                            settings = settings,
+                            isInPipMode = isInPip,
+                            ambientPulse = ambientPulse,
+                            onBack = { viewModel.setPlayerScreenOpen(false) },
+                            onEnterPip = { enterFloatingPip() },
+                            onUpdateSettings = viewModel::updateSettings,
+                            premiumConfig = premiumConfig
+                        )
+                    } else {
+                        PrismBackdrop {
+                            val activeSpec = LocalPrismTheme.current
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val isWide = maxWidth >= 600.dp
 
-                            Scaffold(
-                                containerColor = Color.Transparent,
-                                contentWindowInsets = WindowInsets.safeDrawing,
-                                snackbarHost = { SnackbarHost(snackbarHostState) },
-                                bottomBar = {
-                                    if (!isWide && !isThemesOpen) {
-                                        ThemedBottomNavBar(
-                                            currentTab = currentTab,
-                                            onSelect = { currentTab = it }
-                                        )
-                                    }
-                                }
-                            ) { innerPadding ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(innerPadding)
-                                ) {
-                                    if (isWide && !isThemesOpen) {
-                                        ThemedNavRail(
-                                            currentTab = currentTab,
-                                            onSelect = { currentTab = it }
-                                        )
-                                    }
-                                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                        if (isThemesOpen) {
-                                            ThemesScreen(
-                                                activeTheme = activeTheme,
-                                                flatConfig = flatConfig,
-                                                customConfig = customConfig,
-                                                themeBgOverrides = themeBgOverrides,
-                                                onSelectTheme = viewModel::selectTheme,
-                                                onUpdateFlat = viewModel::updateFlatColor,
-                                                onUpdateCustom = viewModel::updateCustomTheme,
-                                                onPickSlotImage = viewModel::setCustomSlotImage,
-                                                onClearSlotImage = viewModel::clearCustomSlotImage,
-                                                onPickThemeBg = viewModel::setThemeCustomBackground,
-                                                onClearThemeBg = viewModel::clearThemeCustomBackground,
-                                                onResetThemes = viewModel::resetCustomThemes,
-                                                onBack = { isThemesOpen = false }
+                                Scaffold(
+                                    containerColor = Color.Transparent,
+                                    contentWindowInsets = WindowInsets.safeDrawing,
+                                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                                    bottomBar = {
+                                        if (!isWide && overlayPage == OverlayPage.NONE) {
+                                            ThemedBottomNavBar(
+                                                currentTab = currentTab,
+                                                onSelect = { currentTab = it }
                                             )
-                                        } else {
-                                            AnimatedContent(
-                                                targetState = currentTab,
-                                                transitionSpec = {
-                                                    fadeIn(androidx.compose.animation.core.tween(110)) togetherWith
-                                                        fadeOut(androidx.compose.animation.core.tween(90))
-                                                },
-                                                label = "tab_content"
-                                            ) { tab ->
-                                                when (tab) {
-                                                    AppTab.LIBRARY -> LibraryScreen(
-                                                        folders = folders,
-                                                        isScanning = isScanning,
-                                                        settings = settings,
-                                                        playbackState = playbackState,
-                                                        hasMediaPermission = mediaPermGranted.value,
-                                                        hasAllFilesAccess = allFilesGranted.value,
-                                                        onRequestMediaPermission = requestMediaPermissions,
-                                                        onRequestAllFilesAccess = requestAllFilesAccess,
-                                                        onFolderPicked = viewModel::onFolderPicked,
-                                                        onSingleFilePicked = viewModel::onSingleFilePicked,
-                                                        onFolderOpened = viewModel::onFolderOpened,
-                                                        onRemoveFolder = viewModel::removeFolder,
-                                                        onPlayMedia = viewModel::playMedia,
-                                                        onAddAndPlayStream = viewModel::addAndPlayStream,
-                                                        onOpenFullPlayer = { viewModel.setPlayerScreenOpen(true) },
-                                                        onToggleHiddenFolders = {
-                                                            viewModel.updateSettings {
-                                                                it.copy(showHiddenFolders = !it.showHiddenFolders)
-                                                            }
-                                                        },
-                                                        onUpdateSettings = viewModel::updateSettings,
-                                                        onNavigateThemes = { isThemesOpen = true },
-                                                        onTogglePlayPause = { SharedPlayerBridge.togglePlayPause() },
-                                                        onSeek = { SharedPlayerBridge.seekTo(it) }
-                                                    )
+                                        }
+                                    }
+                                ) { innerPadding ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(innerPadding)
+                                    ) {
+                                        if (isWide && overlayPage == OverlayPage.NONE) {
+                                            ThemedNavRail(
+                                                currentTab = currentTab,
+                                                onSelect = { currentTab = it }
+                                            )
+                                        }
+                                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                            when (overlayPage) {
+                                                OverlayPage.THEMES -> ThemesScreen(
+                                                    activeTheme = activeTheme,
+                                                    flatConfig = flatConfig,
+                                                    customConfig = customConfig,
+                                                    themeBgOverrides = themeBgOverrides,
+                                                    onSelectTheme = viewModel::selectTheme,
+                                                    onUpdateFlat = viewModel::updateFlatColor,
+                                                    onUpdateCustom = viewModel::updateCustomTheme,
+                                                    onPickSlotImage = viewModel::setCustomSlotImage,
+                                                    onClearSlotImage = viewModel::clearCustomSlotImage,
+                                                    onPickThemeBg = viewModel::setThemeCustomBackground,
+                                                    onClearThemeBg = viewModel::clearThemeCustomBackground,
+                                                    onResetThemes = viewModel::resetCustomThemes,
+                                                    premiumConfig = premiumConfig,
+                                                    onOpenPremiumAdmin = { overlayPage = OverlayPage.PREMIUM },
+                                                    onBack = { overlayPage = OverlayPage.NONE }
+                                                )
 
-                                                    AppTab.SETTINGS -> SettingsScreen(
-                                                        settings = settings,
-                                                        updateRepo = updateRepo,
-                                                        updateCheckState = updateCheckState,
-                                                        hasAllFilesAccess = allFilesGranted.value,
-                                                        onRequestAllFilesAccess = requestAllFilesAccess,
-                                                        onUpdateSettings = viewModel::updateSettings,
-                                                        onOpenThemes = { isThemesOpen = true },
-                                                        onResetThemes = viewModel::resetCustomThemes,
-                                                        onRequestVisualizerPermission = {
-                                                            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                                        },
-                                                        onSaveUpdateRepo = viewModel::saveUpdateRepo,
-                                                        onCheckForUpdates = { repo -> viewModel.checkForUpdates(repo) },
-                                                        onDismissUpdateState = viewModel::dismissUpdateState,
-                                                        onShowMessage = viewModel::postMessage
-                                                    )
+                                                OverlayPage.PREMIUM -> PremiumFeaturesScreen(
+                                                    isAdminUnlocked = isAdminUnlocked,
+                                                    config = premiumConfig,
+                                                    activeTheme = activeTheme,
+                                                    onUnlockAdmin = viewModel::unlockAdmin,
+                                                    onLockAdmin = viewModel::lockAdmin,
+                                                    onUpdateConfig = viewModel::updatePremiumConfig,
+                                                    onApplyTheme = viewModel::selectTheme,
+                                                    onOpenVault = { overlayPage = OverlayPage.VAULT },
+                                                    onOpenMacroStudio = { overlayPage = OverlayPage.MACROS },
+                                                    onOpenCalendarWall = { overlayPage = OverlayPage.CALENDAR },
+                                                    onOpenGravityPile = { overlayPage = OverlayPage.GRAVITY },
+                                                    onShowMessage = viewModel::postMessage,
+                                                    onBack = { overlayPage = OverlayPage.NONE }
+                                                )
+
+                                                OverlayPage.VAULT -> BiometricVaultScreen(
+                                                    folders = folders,
+                                                    config = premiumConfig,
+                                                    onUpdateConfig = viewModel::updatePremiumConfig,
+                                                    onPlayMedia = viewModel::playMedia,
+                                                    onShowMessage = viewModel::postMessage,
+                                                    onBack = {
+                                                        overlayPage = if (isAdminUnlocked) OverlayPage.PREMIUM else OverlayPage.NONE
+                                                    }
+                                                )
+
+                                                OverlayPage.MACROS -> GestureMacroStudioScreen(
+                                                    config = premiumConfig,
+                                                    onUpdateConfig = viewModel::updatePremiumConfig,
+                                                    onBack = {
+                                                        overlayPage = if (isAdminUnlocked) OverlayPage.PREMIUM else OverlayPage.NONE
+                                                    }
+                                                )
+
+                                                OverlayPage.CALENDAR -> TimelineCalendarWallScreen(
+                                                    folders = folders,
+                                                    onPlayMedia = viewModel::playMedia,
+                                                    onBack = {
+                                                        overlayPage = if (isAdminUnlocked) OverlayPage.PREMIUM else OverlayPage.NONE
+                                                    }
+                                                )
+
+                                                OverlayPage.GRAVITY -> GravityFolderPileScreen(
+                                                    folders = folders,
+                                                    onOpenFolder = { f ->
+                                                        viewModel.onFolderOpened(f)
+                                                        if (f.items.isNotEmpty()) viewModel.playMedia(f.items, 0)
+                                                    },
+                                                    onBack = {
+                                                        overlayPage = if (isAdminUnlocked) OverlayPage.PREMIUM else OverlayPage.NONE
+                                                    }
+                                                )
+
+                                                OverlayPage.NONE -> AnimatedContent(
+                                                    targetState = currentTab,
+                                                    transitionSpec = {
+                                                        fadeIn(androidx.compose.animation.core.tween(110)) togetherWith
+                                                            fadeOut(androidx.compose.animation.core.tween(90))
+                                                    },
+                                                    label = "tab_content"
+                                                ) { tab ->
+                                                    when (tab) {
+                                                        AppTab.LIBRARY -> LibraryScreen(
+                                                            folders = folders,
+                                                            isScanning = isScanning,
+                                                            settings = settings,
+                                                            playbackState = playbackState,
+                                                            hasMediaPermission = mediaPermGranted.value,
+                                                            hasAllFilesAccess = allFilesGranted.value,
+                                                            onRequestMediaPermission = requestMediaPermissions,
+                                                            onRequestAllFilesAccess = requestAllFilesAccess,
+                                                            onFolderPicked = viewModel::onFolderPicked,
+                                                            onSingleFilePicked = viewModel::onSingleFilePicked,
+                                                            onFolderOpened = viewModel::onFolderOpened,
+                                                            onRemoveFolder = viewModel::removeFolder,
+                                                            onPlayMedia = viewModel::playMedia,
+                                                            onAddAndPlayStream = viewModel::addAndPlayStream,
+                                                            onOpenFullPlayer = { viewModel.setPlayerScreenOpen(true) },
+                                                            onToggleHiddenFolders = {
+                                                                viewModel.updateSettings {
+                                                                    it.copy(showHiddenFolders = !it.showHiddenFolders)
+                                                                }
+                                                            },
+                                                            onUpdateSettings = viewModel::updateSettings,
+                                                            onNavigateThemes = { overlayPage = OverlayPage.THEMES },
+                                                            onTogglePlayPause = { SharedPlayerBridge.togglePlayPause() },
+                                                            onSeek = { SharedPlayerBridge.seekTo(it) },
+                                                            onDeleteSelection = viewModel::deleteSelection,
+                                                            onTransferSelection = viewModel::transferSelection,
+                                                            onCreateFolderAndTransfer = viewModel::createFolderAndTransfer,
+                                                            premiumConfig = premiumConfig,
+                                                            onOpenCalendarWall = { overlayPage = OverlayPage.CALENDAR },
+                                                            onOpenGravityPile = { overlayPage = OverlayPage.GRAVITY },
+                                                            onOpenVault = { overlayPage = OverlayPage.VAULT }
+                                                        )
+
+                                                        AppTab.SETTINGS -> SettingsScreen(
+                                                            settings = settings,
+                                                            updateRepo = updateRepo,
+                                                            updateCheckState = updateCheckState,
+                                                            hasAllFilesAccess = allFilesGranted.value,
+                                                            onRequestAllFilesAccess = requestAllFilesAccess,
+                                                            onUpdateSettings = viewModel::updateSettings,
+                                                            onOpenThemes = { overlayPage = OverlayPage.THEMES },
+                                                            onResetThemes = viewModel::resetCustomThemes,
+                                                            onOpenPremiumFeatures = { overlayPage = OverlayPage.PREMIUM },
+                                                            premiumEnabledCount = premiumConfig.enabledCount,
+                                                            premiumTotalCount = PremiumFeatureId.entries.size,
+                                                            onRequestVisualizerPermission = {
+                                                                micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                            },
+                                                            onSaveUpdateRepo = viewModel::saveUpdateRepo,
+                                                            onCheckForUpdates = { repo -> viewModel.checkForUpdates(repo) },
+                                                            onDismissUpdateState = viewModel::dismissUpdateState,
+                                                            onShowMessage = viewModel::postMessage
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                ColorBleedEdgeOverlay(
+                                    enabled = premiumConfig.isEnabled(PremiumFeatureId.COLOR_BLEED_EDGE),
+                                    intensity = premiumConfig.edgeLightIntensity,
+                                    primaryColor = activeSpec.primary,
+                                    secondaryColor = activeSpec.secondary,
+                                    pulse = ambientPulse
+                                )
                             }
                         }
                     }
